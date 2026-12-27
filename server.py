@@ -7,7 +7,7 @@ import os
 import socket
 import sys
 
-from kleeblatt import db, web
+from kleeblatt import backup, db, web
 from kleeblatt.config import APP_NAME, VERSION
 
 
@@ -90,11 +90,14 @@ def main(argv=None):
     print("  Beenden mit Strg + C.")
     print("")
     sys.stdout.flush()
+    scheduler = backup.BackupScheduler()
+    scheduler.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nKleeblatt wird beendet. Bis bald!")
     finally:
+        scheduler.stop()
         server.server_close()
     return 0
 
