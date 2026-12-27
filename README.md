@@ -1,2 +1,652 @@
-# Clayblatt
-Kleeblatt – selbst gehosteter Familienkalender für Android-Tablets mit Termux
+# Kleeblatt – Familienkalender zum Selbsthosten
+
+Kleeblatt ist ein Familienkalender, der komplett auf eurem eigenen Gerät läuft – am
+besten in **Termux auf einem Android-Tablet ab Android 7**. Euer Samsung Galaxy Tab 2
+P5100 mit Android 7.1.2 ist dafür gut geeignet. Das Tablet kann als
+Küchen-Wandkalender dienen, eure Handys und iPads greifen im WLAN oder über eine
+HTTPS-Adresse darauf zu.
+
+- **Web-Oberfläche und installierbare Web-App (PWA):** Termine eintragen, ändern und
+  löschen – auf dem Tablet, auf Android-Handys, iPhones und iPads. Für die
+  App-Installation auf Handys und Zugriff von unterwegs gibt es einen fertigen,
+  kostenlosen HTTPS-Tunnel über zrok (Abschnitt 6).
+- **Feiertage und Schulferien für alle 16 Bundesländer:** werden pro Jahr automatisch
+  geladen, zwischengespeichert und im Monatskalender farbig angezeigt.
+- **Kalender-Abos (iCal):** euren Familienkalender zusätzlich in Apple Kalender,
+  Google Kalender & Co. abonnieren – wahlweise mit oder ohne Ferien und Feiertage.
+- **Eigene Daten:** SQLite-Datei auf eurem Gerät, Familienpasswort statt Cloud-Konto,
+  keine externen Python-Pakete, kein Build-Schritt.
+
+---
+
+## Schnellstart für das Tablet (Android 7.1.2)
+
+1. **Termux installieren:** [Termux 0.118.3 für 32-Bit-ARM herunterladen](https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_armeabi-v7a.apk)
+   und auf dem Tablet installieren. Details stehen in Abschnitt 1.
+2. **Termux öffnen** und nacheinander eingeben:
+
+   ```sh
+   pkg update
+   pkg upgrade -y
+   pkg install -y git python
+   ```
+
+3. **Kleeblatt von GitHub holen:**
+
+   ```sh
+   git clone https://github.com/TheDeath82/Clayblatt.git ~/kleeblatt
+   ```
+
+   Das Repository ist öffentlich. Ein GitHub-Konto oder Passwort ist nicht nötig.
+4. **Kleeblatt starten:**
+
+   ```sh
+   cd ~/kleeblatt
+   python server.py
+   ```
+
+5. **Browser öffnen:** Auf dem Tablet `http://127.0.0.1:8080` aufrufen und den
+   Einrichtungsassistenten ausfüllen. Die ausführlichen Erklärungen und Befehle
+   stehen in Abschnitt 2.
+
+---
+
+## 1. Was ihr braucht
+
+- Ein Android-Tablet mit **Android 7 oder neuer**, WLAN und Ladekabel. Euer Samsung
+  Galaxy Tab 2 P5100 mit Android 7.1.2 passt.
+- **Termux** vom offiziellen GitHub-Release. Für das P5100 (32-Bit-ARM) ist das die
+  Datei [`termux-app_v0.118.3+github-debug_armeabi-v7a.apk`](https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_armeabi-v7a.apk).
+  Wichtig: **nicht** die Play-Store-Version nehmen.
+- Optional: **Termux:Boot** für den Autostart. Ebenfalls vom GitHub-Release:
+  [`termux-boot-app_v0.8.1+github.debug.apk`](https://github.com/termux/termux-boot/releases/download/v0.8.1/termux-boot-app_v0.8.1+github.debug.apk).
+- **Git** und **Python 3.8 oder neuer** (werden in Termux per `pkg install`
+  installiert). Weitere Pakete braucht Kleeblatt nicht.
+- Für die App-Installation auf Handys und Zugriff von unterwegs: ein kostenloses
+  zrok-Konto (Abschnitt 6). Das Paket `zrok2` installiert das Einrichtungsskript
+  in Termux automatisch mit.
+
+> Immer alle Termux-Apps aus derselben Quelle installieren (GitHub **oder** F-Droid).
+> Gemischte Quellen lassen sich wegen unterschiedlicher Signaturen nicht installieren.
+
+---
+
+## 2. Installation in Termux – Schritt für Schritt
+
+### Termux installieren
+
+1. Auf dem Tablet die [Termux-APK für 32-Bit-ARM](https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_armeabi-v7a.apk)
+   herunterladen. Der Link passt für das Samsung P5100 mit Android 7.1.2.
+2. Die APK antippen und die Installation bestätigen. Android fragt beim ersten Mal
+   nach der Erlaubnis, Apps aus dieser Quelle zu installieren – hier zustimmen.
+3. War schon eine Termux-App aus einer anderen Quelle installiert, diese vorher
+   entfernen. Sonst lässt sich die neue APK nicht installieren.
+
+### Git und Python installieren
+
+Termux öffnen und diese drei Befehle nacheinander eingeben (jeweils mit Enter
+bestätigen):
+
+```sh
+pkg update
+pkg upgrade -y
+pkg install -y git python
+```
+
+- `pkg update` und `pkg upgrade -y` bringen die Paketliste auf den neuesten Stand.
+  Das kann beim ersten Mal einige Minuten dauern. Fragt Termux nach einer
+  Einstellung, einfach mit Enter die vorgeschlagene Antwort nehmen.
+- `pkg install -y git python` installiert Git (für den Download von GitHub) und
+  Python (für Kleeblatt).
+
+### Kleeblatt von GitHub holen
+
+```sh
+git clone https://github.com/TheDeath82/Clayblatt.git ~/kleeblatt
+```
+
+Das Repository `Clayblatt` ist öffentlich. Ein GitHub-Konto, Passwort oder Token
+ist nicht nötig. Der Befehl legt den Projektordner direkt in eurem Termux-Home als
+`~/kleeblatt` an. Wichtig: nicht auf die geteilte SD-Karte legen, sondern in `~`.
+
+### Server starten
+
+```sh
+cd ~/kleeblatt
+python server.py
+```
+
+In Termux erscheint zum Beispiel:
+
+```text
+Auf diesem Gerät:  http://127.0.0.1:8080
+Im WLAN:           http://192.168.1.50:8080
+```
+
+### Im Browser öffnen
+
+1. Auf dem Tablet einen Browser öffnen und `http://127.0.0.1:8080` aufrufen.
+   Ist der eingebaute Browser zu alt, nehmt Firefox 143 aus dem
+   [Mozilla-Archiv](https://archive.mozilla.org/pub/fenix/releases/143.0.4/android/)
+   (Ordner `fenix-143.0.4-android-armeabi-v7a`).
+2. Der Einrichtungsassistent führt durch die ersten Schritte: Familienname,
+   Bundesland, Familienpasswort und die ersten Personen.
+3. Auf Handys und iPads im gleichen WLAN die WLAN-Adresse öffnen, z. B.
+   `http://192.168.1.50:8080`. Für die App-Installation auf Handys und Zugriff
+   von unterwegs richtet ihr zusätzlich HTTPS ein (Abschnitt 6).
+
+**Wichtig:** Das Termux-Fenster muss geöffnet bleiben und der Server laufen. Der
+Bildschirm darf dabei ausgeschaltet sein, wenn Android die App nicht beendet
+(siehe Autostart und Akku-Optimierung in Abschnitt 3).
+
+### Kleeblatt später aktualisieren
+
+Neue Fassungen holt ihr mit Git. Vorher den Server beenden (im Termux-Fenster
+`Strg + C`, bei Autostart mit `bash scripts/https.sh stop`):
+
+```sh
+cd ~/kleeblatt
+git pull --ff-only
+python server.py
+```
+
+Eure Termine und Einstellungen liegen in `data/`. Dieser Ordner ist aus dem Git
+ausgeschlossen und bleibt beim Aktualisieren erhalten. Bei eingerichtetem HTTPS
+startet ihr danach mit `bash scripts/https.sh start` neu (siehe Abschnitt 9).
+
+---
+
+## 3. Für die Küchenwand: Dauerbetrieb und Autostart
+
+### Tablet wach halten
+
+- In Termux `termux-wake-lock` ausführen (hält die CPU wach).
+- In den Android-Einstellungen für **Termux** und **Termux:Boot** die
+  Akku-Optimierung ausschalten.
+- In den Android-Entwickleroptionen „Aktiv bleiben“ aktivieren, während das Tablet
+  am Ladegerät hängt – oder die Bildschirm-Zeitschaltung auf „Nie“ stellen.
+- Im Kalender oben rechts auf das **Vollbild-Symbol** tippen. Damit verschwindet
+  die Browserleiste.
+
+### Autostart nach dem Einschalten
+
+1. **Termux:Boot** aus derselben Quelle wie Termux installieren (GitHub-Link in
+   Abschnitt 1) und die App **einmal öffnen**.
+2. Im Projektordner ausführen:
+
+   ```sh
+   cd ~/kleeblatt
+   sh scripts/termux-boot.sh
+   ```
+
+   Das Skript legt `~/.termux/boot/kleeblatt` an. Bei jedem Start des Tablets
+   werden dann `termux-wake-lock` gesetzt und Server und – falls eingerichtet –
+   der HTTPS-Tunnel gestartet (`scripts/https.sh start`). Protokoll:
+   `~/kleeblatt.log`; Server- und Tunnel-Protokoll liegen in `data/`.
+   Habt ihr den Autostart schon vor der HTTPS-Einrichtung eingerichtet, führt
+   `sh scripts/termux-boot.sh` danach noch einmal aus.
+
+### Als App auf dem Tablet installieren
+
+Auf dem Tablet selbst ist `http://127.0.0.1:8080` ein „sicherer Kontext“. Damit
+könnt ihr Kleeblatt in Chrome über **Menü → App installieren** bzw. **Zum
+Startbildschirm hinzufügen** installieren. Die App startet dann ohne Browserleiste
+und nutzt das eigene Kleeblatt-Icon.
+
+### Feste WLAN-Adresse
+
+Damit sich die Adresse des Tablets nicht ändert, im Router eine feste IP bzw. eine
+DHCP-Reservierung für das Tablet eintragen (z. B. `192.168.1.50`). Die aktuelle
+Adresse steht beim Start in Termux oder im Kalender unter **Einstellungen → App &
+Kalender** bei den Abo-Links (dort ggf. `127.0.0.1` durch die WLAN-Adresse ersetzen).
+
+---
+
+## 4. Termine, Personen und Einstellungen
+
+- **Monat wählen:** Pfeile links/rechts neben dem Monatsnamen, „Heute“ oder auf den
+  Monatsnamen tippen und Monat sowie Jahr direkt auswählen.
+- **Tag auswählen:** auf eine Tageszelle tippen. Rechts (auf Handys darunter)
+  erscheint die Tageskarte mit allen Terminen, Ferien und Feiertagen.
+- **Termin eintragen:** „Termin eintragen“ oben rechts, „Termin hinzufügen“ in der
+  Tageskarte oder der runde Plus-Button auf Handys. Titel, ganztägig oder mit
+  Uhrzeit, Beginn und Ende, Personen, Ort und Notiz sind möglich. Mehrtägige
+  Termine und Termine über Mitternacht (z. B. Silvester) werden unterstützt.
+- **Termin bearbeiten oder löschen:** auf den Termin tippen. Im Dialog ändern und
+  speichern oder unten links löschen.
+- **Personen:** Jede Person hat eine Farbe. Termine werden in der Farbe der ersten
+  zugeordneten Person eingefärbt. Personen lassen sich unter **Einstellungen →
+  Personen** hinzufügen, umbenennen, umfärben und entfernen. Beim Entfernen bleiben
+  Termine erhalten und verlieren nur die Zuordnung.
+- **Einstellungen:** Familienname und Bundesland ändern, Familienpasswort ändern,
+  Gerät abmelden, App-Installation und Kalender-Abos.
+- **Automatisch aktuell:** Der Kalender lädt alle 60 Sekunden neu, wenn er sichtbar
+  ist, außerdem beim Zurückkehren in den Tab. Einträge von Handys erscheinen so
+  automatisch auf dem Küchentablet.
+
+---
+
+## 5. Feiertage und Schulferien
+
+Kleeblatt lädt gesetzliche Feiertage und offizielle Schulferien für das in den
+Einstellungen gewählte Bundesland automatisch aus der
+[OpenHolidays API](https://openholidaysapi.org) (kostenlos, ohne Schlüssel, Daten
+unter ODbL). Die Daten werden pro Bundesland und Jahr in der lokalen SQLite-Datenbank
+gespeichert:
+
+- **7 Tage frisch:** Innerhalb dieser Zeit kommt alles aus dem lokalen Cache.
+- **Danach:** Wird automatisch aktualisiert. Schlägt das fehl (kein Internet), nutzt
+  Kleeblatt den letzten gespeicherten Stand und zeigt einen Hinweis.
+- **Jedes Jahr:** Beim Wechsel in ein anderes Jahr (Monatsauswahl) werden die Daten
+  für dieses Jahr nachgeladen. Ist für ein zukünftiges Jahr noch nichts veröffentlicht,
+  bleiben die Ferien-/Feiertagsmarkierungen für dieses Jahr leer, sobald die Quelle
+  keine Daten liefert; Termine funktionieren normal weiter.
+- **Bundesland wechseln:** Einstellungen → Familie → Bundesland. Die passenden Daten
+  werden neu geladen; Termine bleiben erhalten.
+
+In der Monatsansicht haben Feiertage eine rosafarbene, Schulferien eine gelbe
+Zellmarkierung. Fehlt das Internet beim ersten Laden, erscheint über dem Kalender
+ein Hinweis mit „Erneut versuchen“.
+
+---
+
+## 6. HTTPS für Handys und iPhones – ohne Netzwerk-Wissen
+
+Damit die Familie Kleeblatt auf Android-Handys und iPhones als App installieren
+kann, braucht die Seite eine **HTTPS-Adresse** – das ist das kleine Schloss in der
+Adressleiste des Browsers. Kleeblatt bringt dafür einen fertigen Weg über den
+kostenlosen Dienst **zrok** mit.
+
+### Was passiert da? (in einfachen Worten)
+
+- Euer Tablet steht zu Hause im WLAN. Von außen ist es normalerweise nicht
+  erreichbar – und das ist gut so.
+- **zrok ist wie ein sicherer Paketbote.** Das Tablet baut von sich aus eine
+  verschlüsselte Verbindung zu zrok auf. Wer eure Internetadresse öffnet, kommt
+  über zrok beim Tablet an. Ihr müsst dafür **keinen Router umstellen und keinen
+  Port öffnen**.
+- zrok gibt euch eine feste Adresse wie `https://kleeblatt-ab12.shares.zrok.io`
+  und ein gültiges HTTPS-Schloss. Die Adresse bleibt gleich, auch nach einem
+  Neustart des Tablets, solange der Name in eurem zrok-Konto reserviert bleibt.
+- zrok ist für euch **kostenlos** und braucht **keine Kreditkarte**. Der
+  kostenlose Tarif hat laut zrok (Stand 2026) ein Datenlimit von 5 GB pro Tag;
+  für einen Familienkalender ist das mehr als genug. Wie bei jedem Internetdienst
+  können sich die Bedingungen von zrok später ändern.
+- **Wichtig zu wissen:** Eure Kalenderdaten laufen über den zrok-Dienst. Kleeblatt
+  bleibt durch das Familienpasswort geschützt; ohne Passwort kommt niemand an die
+  Termine. Auch der iCal-Abo-Link ist mit seinem langen Geheim-Token von außen
+  erreichbar, sobald ihr HTTPS nutzt.
+
+Ihr braucht dafür nur euer Tablet mit Termux und Kleeblatt, ein kostenloses
+zrok-Konto (nur E-Mail-Adresse) und etwa 10 Minuten Zeit.
+
+### Schritt 1: zrok-Konto anlegen und Token holen
+
+1. Auf dem Tablet (oder am Computer) **https://myzrok.io/** öffnen und ein
+   kostenloses Konto anlegen. Die E-Mail-Adresse bestätigen und anmelden.
+2. In der linken Leiste auf das **zrok-Symbol** tippen. Damit öffnet sich die
+   API-Konsole.
+3. Auf den grünen Knopf **CLICK HERE TO GET STARTED!** tippen.
+4. Im Assistenten unter **Schritt 2** den **Account Token** kopieren. Das ist eine
+   kurze Zeichenkette aus Buchstaben und Zahlen, zum Beispiel `7g3K6gVKikWb`.
+   Er ist wie ein Passwort für euer zrok-Konto: nicht weitergeben.
+
+Die Oberfläche von zrok ist auf Englisch. Heißen die Knöpfe bei euch etwas anders,
+sucht nach „Get Started“, „API Console“ oder „Account Token“.
+
+### Schritt 2: In Termux einrichten
+
+Termux öffnen und eingeben:
+
+```sh
+cd ~/kleeblatt
+bash scripts/https.sh setup
+```
+
+Das Skript erledigt fast alles selbst:
+
+1. Fehlt das Programm `zrok2`, installiert es das Skript einmalig per
+   `pkg install -y zrok2`. Klappt das nicht, vorher `pkg update` ausführen und das
+   Skript erneut starten.
+2. Es fragt nach dem **zrok-Konto-Token**. Token einfügen und Enter drücken. Die
+   Eingabe wird dabei nicht angezeigt (wie bei einem Passwort). In Termux fügt ein
+   langer Druck auf den Bildschirm das Kopierte ein.
+3. Es schlägt einen **Namen** für eure Adresse vor, z. B. `kleeblatt-7k2m`.
+   Einfach Enter drücken, um den Vorschlag zu nehmen. Ihr könnt auch einen eigenen
+   Namen eingeben (3 bis 63 Zeichen: Kleinbuchstaben, Zahlen, Bindestriche). Der
+   Name gilt weltweit nur einmal; ist er schon vergeben, sagt das Skript Bescheid
+   und ihr startet die Einrichtung einfach mit einem anderen Namen noch einmal.
+4. Das Skript reserviert den Namen in eurem zrok-Konto, speichert Name, zrok-Domain
+   und Port in `.https.conf`, startet Kleeblatt und den Tunnel und prüft, ob die
+   Adresse von außen erreichbar ist.
+
+Am Ende sieht die Ausgabe zum Beispiel so aus:
+
+```text
+Fertig! Eure HTTPS-Adresse:
+  https://kleeblatt-7k2m.shares.zrok.io
+```
+
+Die Adresse könnt ihr jederzeit wieder anzeigen lassen mit
+`bash scripts/https.sh status` oder `bash scripts/https.sh url`.
+
+### Schritt 3: Auf dem Handy oder iPhone öffnen
+
+1. Die HTTPS-Adresse in **Chrome** (Android) oder **Safari** (iPhone/iPad) öffnen.
+   Wichtig: nicht im eingebauten Browser von WhatsApp, Instagram & Co., sonst
+   klappt die App-Installation nicht.
+2. Beim allerersten Besuch zeigt zrok eine englische Hinweisseite
+   („You are about to visit a zrok share …“). Tippt auf **Visit Share**. Das ist
+   der Missbrauchsschutz von zrok und kein Fehler. Beim nächsten Öffnen erscheint
+   die Seite normalerweise nicht mehr; falls doch, einfach wieder auf **Visit Share**
+   tippen.
+3. Es erscheint Kleeblatt. Meldet euch mit dem **Familienpasswort** an.
+
+### Schritt 4: Als App installieren
+
+Jedes Handy und jedes iPad macht das einmal. Die Adresse und das Familienpasswort
+bleiben gleich.
+
+**Android (Chrome):**
+
+1. Kleeblatt über die HTTPS-Adresse öffnen und anmelden.
+2. Auf das Menü **⋮** tippen → **App installieren** (oder **Zum Startbildschirm
+   hinzufügen**). Alternativ könnt ihr in Kleeblatt unter **Einstellungen → App &
+   Kalender** auf **App installieren** tippen.
+3. Bestätigen. Das Kleeblatt-Icon erscheint auf dem Startbildschirm.
+
+**iPhone und iPad (nur Safari):**
+
+1. Die HTTPS-Adresse in **Safari** öffnen (nicht in Chrome oder einer anderen App).
+2. Auf das **Teilen-Symbol** tippen (Quadrat mit Pfeil nach oben).
+3. **Zum Home-Bildschirm** wählen, „Öffnen als Web-App“ eingeschaltet lassen und
+   **Hinzufügen** tippen.
+4. Kleeblatt über das neue Icon öffnen und gegebenenfalls einmal mit dem
+   Familienpasswort anmelden.
+
+Auf dem Tablet selbst könnt ihr Kleeblatt weiter über `http://127.0.0.1:8080`
+installieren oder ebenfalls die HTTPS-Adresse verwenden.
+
+### Schritt 5: Nach einem Neustart automatisch starten
+
+1. **Termux:Boot** aus derselben Quelle wie Termux installieren (GitHub-Link in
+   Abschnitt 1) und die App **einmal öffnen**.
+2. In Termux ausführen:
+
+   ```sh
+   cd ~/kleeblatt
+   sh scripts/termux-boot.sh
+   ```
+
+   Habt ihr den Autostart schon vorher eingerichtet, führt den Befehl noch einmal
+   aus, damit der Tunnel mitgestartet wird.
+3. In den Android-Einstellungen für **Termux** und **Termux:Boot** die
+   Akku-Optimierung ausschalten. Das Tablet sollte am Ladegerät hängen.
+
+Ab jetzt startet `scripts/https.sh start` beim Hochfahren Kleeblatt und den
+zrok-Tunnel. Der Tunnel startet sich auch selbst neu, wenn er einmal beendet wird
+oder die Internetverbindung kurz weg ist.
+
+### Schritt 6: Prüfen, pausieren, Logs ansehen
+
+```sh
+bash scripts/https.sh status   # Läuft der Server? Läuft der Tunnel? Ist die Adresse erreichbar?
+bash scripts/https.sh url      # Nur die HTTPS-Adresse anzeigen
+bash scripts/https.sh stop     # Tunnel und den vom Skript gestarteten Server beenden
+bash scripts/https.sh start    # Beides wieder starten
+```
+
+- **Protokolle:** `data/kleeblatt-server.log` (Kleeblatt), `data/kleeblatt-tunnel.log`
+  (zrok) und `~/kleeblatt.log` (Autostart).
+- **Tablet aus oder offline?** Dann ist die HTTPS-Adresse nicht erreichbar. Im
+  Heim-WLAN funktioniert Kleeblatt trotzdem, solange das Tablet an ist.
+- **Adresse gleich lassen:** Der Name ist in eurem zrok-Konto reserviert. Wenn ihr
+  den Namen löscht oder ändert, funktionieren bereits installierte Apps nicht mehr
+  und müssen mit der neuen Adresse neu installiert werden.
+- **zrok-Hinweisseite kommt wieder?** Auf **Visit Share** tippen. Kleeblatt umgeht
+  die Seite für die App normalerweise automatisch.
+
+### Gut zu wissen
+
+- Der Tunnel öffnet **nur Kleeblatt**: `zrok2` leitet ausschließlich an
+  `127.0.0.1:8080` auf dem Tablet weiter. Andere Dienste oder Geräte in eurem
+  Heimnetz werden nicht freigegeben.
+- Der zrok-Konto-Token wird **nicht** in `.https.conf` oder im Projekt gespeichert.
+  Er liegt nur in `~/.zrok2` auf dem Tablet. `.https.conf` enthält nur Name,
+  zrok-Domain und Port und ist wie `data/` aus dem Git ausgeschlossen.
+- Das Familienpasswort schützt die Seite. Wählt ein starkes Passwort (länger als
+  die 6 Mindestzeichen) und gebt es nur in der Familie weiter.
+- Wer den iCal-Abo-Link hat, kann den Kalender lesen. Erneuert die Abo-Links unter
+  **Einstellungen → App & Kalender**, falls der Link einmal abhandenkommt.
+
+---
+
+## 7. Handys, Tablets und die „App“
+
+Es gibt eine gemeinsame Oberfläche für alles:
+
+- **Im Web:** einfach die Adresse im Browser öffnen (WLAN oder HTTPS).
+- **Als App:** Kleeblatt als PWA auf den Startbildschirm legen. Da ist die Bedienung
+  identisch, es gibt ein eigenes Icon und (unter HTTPS bzw. auf `127.0.0.1`) einen
+  Offline-Rahmen.
+
+**Android (Chrome):** Menü `⋮` → **App installieren** (oder „Zum Startbildschirm
+hinzufügen“). Auf dem Tablet mit `http://127.0.0.1:8080` funktioniert das direkt;
+auf Handys braucht ihr dafür die HTTPS-Adresse aus Abschnitt 6.
+**iPhone/iPad (Safari):** Teilen-Symbol → **Zum Home-Bildschirm** → „Öffnen als
+Web-App“ (bei iOS 26 standardmäßig an).
+
+### WLAN oder HTTPS?
+
+- **Im Heim-WLAN** (`http://192.168.1.50:8080`): praktisch für alle, die zu Hause
+  sind. Die Webseite funktioniert dort normal, Termine eintragen klappt in beide
+  Richtungen. Die echte App-Installation auf Android-Handys und iPhones braucht
+  aber HTTPS (Ausnahme: das Tablet selbst mit `127.0.0.1`). Außerdem ist Kleeblatt
+  so nur zu Hause erreichbar.
+- **Über eure HTTPS-Adresse** (Abschnitt 6): Damit klappt die App-Installation auf
+  Android-Handys und iPhones, und Kleeblatt ist überall erreichbar, solange das
+  Tablet an und online ist. Auch die iCal-Abos für Google Kalender funktionieren
+  dann.
+
+Chrome (Android) bietet die echte App-Installation und den Service Worker für
+Offline-Nutzung nur auf **HTTPS-Adressen** oder auf `localhost`/`127.0.0.1` an.
+Öffnet deshalb **niemals den unverschlüsselten Port direkt ins Internet**;
+`scripts/https.sh` baut die Verbindung verschlüsselt vom Tablet aus auf.
+
+In der App weist euch **Einstellungen → App & Kalender** auf diesen Punkt hin.
+Auf einer HTTPS-Adresse zeigt die App beim Installieren außerdem einen Hinweis
+zur ersten zrok-Seite an.
+
+### Eintragen „über die App“ und native Kalender-Apps
+
+Eintragen, Ändern und Löschen funktioniert in der Web-Oberfläche genauso wie in der
+installierten Kleeblatt-App – beides sind dieselbe Anwendung. Zusätzlich könnt ihr
+euren Kalender in **nativen Kalender-Apps** abonnieren. Diese Abos sind
+**schreibgeschützt**: Was ihr dort eintragt, landet nicht in Kleeblatt. Zum
+Eintragen nutzt ihr die Kleeblatt-App/Webseite; Änderungen erscheinen dann im Abo.
+
+---
+
+## 8. Kalender-Abos in Apple Kalender, Google Kalender & Co.
+
+Unter **Einstellungen → App & Kalender** findet ihr zwei Links:
+
+1. `…/calendar/<geheimer-token>.ics` – nur Familientermine
+2. `…/calendar/<geheimer-token>.ics?holidays=1` – Familientermine plus Feiertage und
+   Schulferien (für das eingestellte Bundesland)
+
+Der Token ist lang und zufällig; wer den Link hat, kann den Kalender lesen. Über
+„Abo-Links erneuern“ macht ihr alte Links ungültig (bestehende Abos müssen dann neu
+eingerichtet werden).
+
+Am einfachsten öffnet ihr **Einstellungen → App & Kalender** über eure
+HTTPS-Adresse aus Abschnitt 6. Dann enthalten die Kopier-Links bereits die
+öffentliche HTTPS-Adresse, die auch Google Kalender erreicht.
+
+- **Apple Kalender (iPhone/iPad):** Einstellungen → Kalender → Kalender-Accounts →
+  Account hinzufügen → Andere → **Kalenderabo hinzufügen**, URL einfügen. Mit der
+  HTTPS-Adresse funktioniert das überall; im Heim-WLAN könnt ihr auch die
+  WLAN-Adresse des Tablets verwenden (nicht `127.0.0.1`).
+- **Google Kalender:** „Weitere Kalender“ → „Per URL“ funktioniert nur, wenn die
+  URL aus dem **Internet** erreichbar ist, weil Google die Datei von seinen eigenen
+  Servern abruft. Eine reine `192.168.x.x`-Adresse im Heim-WLAN kann Google nicht
+  laden. Mit dem HTTPS-Zugang aus Abschnitt 6 klappt es: Öffnet die Einstellungen
+  über die HTTPS-Adresse und kopiert dort den Link mit `https://…shares.zrok.io`.
+  Alternativ nutzt ihr eine Kalender-App, die Abos direkt vom Gerät lädt.
+- **Andere Kalender-Apps:** Nach „iCal-Abo“, „Kalender per URL“ oder „Internet-Kalender“
+  suchen und dort die passende URL eintragen.
+
+**Aktualisierung:** Die Abo-Datei wird bei jedem Abruf frisch erzeugt und enthält
+alle Termine. Wann eine Kalender-App neu lädt, entscheidet die App selbst (meist
+alle paar Stunden); die Datei bittet um Aktualisierung im 6-Stunden-Takt.
+
+---
+
+## 9. Datensicherung, Passwort vergessen, Update
+
+Alle Daten liegen in `data/familycal.db` (SQLite) im Projektordner.
+
+**Sicherung:** Server stoppen (im Vordergrund mit `Strg + C`, sonst mit
+`bash scripts/https.sh stop`), dann den Ordner `data/` komplett kopieren (z. B.
+auf eine SD-Karte oder per `termux-setup-storage` in den gemeinsamen Speicher).
+Danach den Server wieder starten. Alternativ mit installiertem `sqlite`:
+
+```sh
+pkg install -y sqlite
+sqlite3 data/familycal.db ".backup 'backup-$(date +%F).db'"
+```
+
+**Wiederherstellen:** Server stoppen, `familycal.db` zurück nach `data/` kopieren,
+Server starten (bei eingerichtetem HTTPS mit `bash scripts/https.sh start`).
+
+**HTTPS-Zugang:** Die HTTPS-Einrichtung steckt nicht in `data/`. In `.https.conf`
+stehen nur Name, zrok-Domain und Port; die zrok-Anmeldung liegt in `~/.zrok2` auf dem Tablet.
+Nach einem Gerätewechsel oder Neuaufsetzen reicht es, `bash scripts/https.sh setup`
+mit demselben Konto-Token und demselben Namen erneut auszuführen.
+
+**Passwort vergessen:** Im Projektordner in Termux:
+
+```sh
+python server.py --reset-password
+```
+
+Das setzt ein neues Familienpasswort und meldet alle Geräte ab. Termine, Personen
+und Einstellungen bleiben erhalten.
+
+**Update über GitHub:** Server stoppen (im Vordergrund mit `Strg + C`, sonst mit
+`bash scripts/https.sh stop`), dann in Termux ausführen:
+
+```sh
+cd ~/kleeblatt
+git pull --ff-only
+```
+
+Danach den Server wieder starten: `python server.py` oder bei eingerichtetem HTTPS
+`bash scripts/https.sh start`. `data/` und `.https.conf` sind aus dem Git
+ausgeschlossen und bleiben erhalten. Es gibt keine Datenbank-Migrationen mit
+externen Werkzeugen; die Tabellen werden beim Start bei Bedarf angelegt. Danach
+`sh scripts/termux-boot.sh` einmal erneut ausführen, damit der Autostart die
+aktuelle Fassung nutzt.
+
+**Neu anfangen (alles zurücksetzen):** Server stoppen (`bash scripts/https.sh stop`
+oder `Strg + C`), `rm -rf data` ausführen und neu starten. Dann erscheint wieder
+der Einrichtungsassistent. Die HTTPS-Adresse bleibt dabei erhalten.
+
+**Anderer Port:** `PORT=8090 python server.py` (z. B. wenn 8080 belegt ist).
+Mit HTTPS-Tunnel einmalig `PORT=8090 bash scripts/https.sh setup` ausführen; der
+Port wird dann in `.https.conf` gespeichert.
+
+---
+
+## 10. Fehlersuche
+
+| Problem | Lösung |
+| --- | --- |
+| `git: command not found` | In Termux `pkg install -y git` ausführen. |
+| `python: command not found` | In Termux `pkg install -y python` ausführen. |
+| `git clone` meldet `Repository not found` | Internetverbindung prüfen und die Adresse genau eingeben: `https://github.com/TheDeath82/Clayblatt.git`. Das Repository ist öffentlich; ein GitHub-Konto ist nicht nötig. |
+| `Der Server konnte nicht starten: [Errno 98] Address already in use` | Port ist belegt. Anderen Port wählen: `PORT=8090 python server.py`, oder einen alten Kleeblatt-Prozess beenden. |
+| Handy erreicht den Kalender nicht | Gleiches WLAN? Router-Einstellung „AP-Isolation“/„Gastnetz“ trennt Geräte? IP des Tablets geändert? In Termux die angezeigte WLAN-Adresse prüfen. |
+| Kleeblatt startet nach Neustart nicht | Termux:Boot installiert und einmal geöffnet? `sh scripts/termux-boot.sh` ausgeführt? Akku-Optimierung für Termux und Termux:Boot aus? Protokoll `~/kleeblatt.log` ansehen. |
+| Keine Feiertage/Ferien | Beim ersten Laden braucht das Tablet Internet. Hinweis über dem Kalender → „Erneut versuchen“. Bundesland in den Einstellungen prüfen. |
+| App-Installation auf dem Handy wird nicht angeboten | HTTPS nötig (Abschnitt 6). Android: Chrome und die `https://…shares.zrok.io`-Adresse verwenden. iPhone/iPad: Safari verwenden. Auf dem Tablet funktioniert `http://127.0.0.1:8080` direkt. |
+| `zrok2: command not found` | In Termux `pkg update && pkg install -y zrok2` ausführen und `bash scripts/https.sh setup` erneut starten. |
+| `https.sh setup` meldet „Name konnte nicht reserviert werden“ | Der Name ist vielleicht weltweit schon vergeben oder das Tablet hat gerade keine Internetverbindung. Internet prüfen, Skript erneut starten und Enter für einen neuen Vorschlag drücken oder einen anderen Namen eingeben. |
+| Beim Öffnen erscheint eine englische zrok-Seite | Auf **Visit Share** tippen. Das ist der Missbrauchsschutz von zrok. Falls die Seite wieder erscheint, einfach erneut tippen. |
+| HTTPS-Adresse ist nicht erreichbar | `bash scripts/https.sh status` prüfen. Ist das Tablet an und mit dem Internet verbunden? Läuft der Tunnel nicht: `bash scripts/https.sh start` ausführen. Protokolle: `data/kleeblatt-server.log` und `data/kleeblatt-tunnel.log`. |
+| Nach Neustart ist die HTTPS-Adresse weg, im WLAN geht es | `sh scripts/termux-boot.sh` erneut ausführen, damit der Autostart auch den Tunnel startet. Akku-Optimierung für Termux und Termux:Boot ausschalten. |
+| Kalender-Abo in Google Kalender bleibt leer | Die Abo-URL muss aus dem Internet erreichbar sein. Einstellungen über die HTTPS-Adresse öffnen und den dort angezeigten Link kopieren (Abschnitt 8). |
+| Datumsfeld zeigt `MM/TT/JJJJ` | Das richtet sich nach der Sprache des Browsers/Geräts; bei deutscher Gerätesprache erscheint `TT.MM.JJJJ`. Die gespeicherten Daten sind davon unabhängig. |
+
+---
+
+## 11. Entwicklung und Tests
+
+Quellcode: [github.com/TheDeath82/Clayblatt](https://github.com/TheDeath82/Clayblatt)
+
+```sh
+# Server lokal starten (Standard: 0.0.0.0:8080, Daten in ./data)
+python3 server.py
+
+# Alle Tests (Standardbibliothek, keine externen Dienste nötig)
+python3 -m unittest discover -s tests -v
+
+# Icons neu erzeugen (optional, nur Standardbibliothek)
+python3 scripts/make_icons.py
+```
+
+Aufbau:
+
+```text
+server.py                 Start, Port/Host, --reset-password
+kleeblatt/
+  config.py               Bundesländer, Farben, Grenzwerte
+  db.py                   SQLite-Schema und Verbindungen
+  security.py             PBKDF2-Passwort-Hashing
+  holidays.py             OpenHolidays-Abruf, Cache, Ausfallsicherheit
+  ical.py                 iCalendar-Export (RFC 5545)
+  web.py                  HTTP-Server, JSON-API, iCal-Feed, statische Dateien
+static/
+  index.html, styles.css, app.js   Oberfläche (ohne Framework/Build)
+  sw.js, manifest.webmanifest      PWA-Hülle und App-Manifest
+  icons/                           App-Icons
+scripts/
+  https.sh                HTTPS-Tunnel über zrok einrichten und verwalten
+  termux-boot.sh          Autostart für Server und HTTPS-Tunnel einrichten
+  make_icons.py           Icons ohne Bildbibliothek erzeugen
+tests/
+  test_kleeblatt.py       Unit- und API-Tests
+data/                     (wird zur Laufzeit angelegt; nicht im Git)
+```
+
+**API in Kurzform** (alle `/api/*`-Routen außer Health, Auth-Status, Setup und Login
+brauchen das Session-Cookie):
+
+| Methode | Pfad | Zweck |
+| --- | --- | --- |
+| `GET` | `/api/health` | Lebenszeichen |
+| `GET` | `/api/auth/status` | Einrichtung/Anmeldung prüfen |
+| `POST` | `/api/setup` | Erst-Einrichtung |
+| `POST` | `/api/login`, `/api/logout` | An- und Abmelden |
+| `GET` | `/api/app` | Einstellungen, Personen, Token |
+| `PUT` | `/api/settings` | Familienname/Bundesland |
+| `PUT` | `/api/password` | Familienpasswort ändern |
+| `GET/POST` | `/api/members` | Personen lesen/anklegen |
+| `PUT/DELETE` | `/api/members/<id>` | Person ändern/entfernen |
+| `GET/POST` | `/api/events?start=YYYY-MM-DD&end=YYYY-MM-DD` | Termine lesen/anklegen |
+| `PUT/DELETE` | `/api/events/<id>` | Termin ändern/löschen |
+| `GET` | `/api/holidays?year=2026[&state=BY]` | Feiertage und Schulferien |
+| `POST` | `/api/calendar-token/regenerate` | Abo-Token erneuern |
+| `GET` | `/calendar/<token>.ics[?holidays=1]` | iCal-Abo (Token statt Cookie) |
+
+**Sicherheit:** Familienpasswort mit PBKDF2-HMAC-SHA256 (240.000 Runden, Salt),
+HTTP-only-Session-Cookie (30 Tage, `SameSite=Lax`, bei HTTPS auch `Secure`),
+Login-Bremse gegen Passwort-Raten pro Besucher-IP (auch hinter zrok), serverseitige
+Eingabeprüfung, Content-Security-Policy.
+Für Betrieb außerhalb des Heim-WLANs immer HTTPS über einen Reverse Proxy/Tunnel
+verwenden. Der mitgelieferte zrok-Tunnel setzt das Session-Cookie `Secure`; der
+zrok-Token wird nicht im Projekt gespeichert.
+
+**Datenquelle:** Feiertage und Schulferien von [OpenHolidays API](https://openholidaysapi.org)
+(ODbL). Kleeblatt speichert die Ergebnisse lokal und funktioniert mit dem letzten
+Cache-Stand auch ohne Internet weiter.
