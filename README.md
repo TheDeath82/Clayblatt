@@ -14,6 +14,15 @@ HTTPS-Adresse darauf zu.
   geladen, zwischengespeichert und im Monatskalender farbig angezeigt.
 - **Kalender-Abos (iCal):** euren Familienkalender zusätzlich in Apple Kalender,
   Google Kalender & Co. abonnieren – wahlweise mit oder ohne Ferien und Feiertage.
+- **Automatische Datensicherung:** jeden Tag eine Sicherung auf dem Tablet, 7 Tages-
+  und 4 Wochenstände, zusätzlich eine Kopie im gemeinsamen Speicher; Herunterladen
+  und Wiederherstellen direkt in den Einstellungen.
+- **Wandmodus für die Küchenwand:** große Uhr, „Heute“ und „Morgen“ auf einen Blick,
+  nachts gedimmt, Wechsel auf den neuen Tag um Mitternacht.
+- **Offline lesen:** die zuletzt geladenen Monate bleiben ohne Verbindung sichtbar
+  (nur lesen); sobald die Verbindung zurück ist, aktualisiert sich die App.
+- **Komfort beim Eintragen:** Hinweis bei zeitlichen Überschneidungen, Vorschläge für
+  zuletzt genutzte Uhrzeiten und Personen, „Kopieren“ für wiederkehrende Abläufe.
 - **Eigene Daten:** SQLite-Datei auf eurem Gerät, Familienpasswort statt Cloud-Konto,
   keine externen Python-Pakete, kein Build-Schritt.
 
@@ -186,6 +195,24 @@ startet ihr danach mit `bash scripts/https.sh start` neu (siehe Abschnitt 9).
    Habt ihr den Autostart schon vor der HTTPS-Einrichtung eingerichtet, führt
    `sh scripts/termux-boot.sh` danach noch einmal aus.
 
+### Wandmodus für die Küchenwand
+
+Oben rechts auf das **Bildschirm-Symbol** (neben dem Vollbild-Symbol) tippen.
+Kleeblatt zeigt dann eine ruhige Übersicht mit großer Uhr, Datum sowie „Heute“
+und „Morgen“ – gut lesbar aus der Entfernung.
+
+- **Mitternacht:** Der Wandmodus springt von selbst auf den neuen Tag. Auch im
+  normalen Kalender wechselt die Ansicht nach Mitternacht auf „Heute“, wenn dort
+  noch der alte Tag ausgewählt war.
+- **Nachts gedimmt:** Zwischen 21 und 7 Uhr wechselt die Anzeige in eine dunkle,
+  ruhige Nachtansicht.
+- **Bedienung:** „Zum Kalender“ oben rechts (oder die Esc-Taste) beendet den
+  Wandmodus. Auf Handys und Tablets im Browser wird dabei nach Möglichkeit auch
+  das Vollbild eingeschaltet. Die Einstellung bleibt auf dem Gerät gespeichert:
+  Nach einem Neustart oder Neuladen öffnet das Tablet direkt wieder den Wandmodus.
+- **Aktuell:** Die Termine werden alle 60 Sekunden neu geladen; beim Zurückkehren
+  in die App sofort.
+
 ### Als App auf dem Tablet installieren
 
 Auf dem Tablet selbst ist `http://127.0.0.1:8080` ein „sicherer Kontext“. Damit
@@ -212,6 +239,11 @@ Kalender** bei den Abo-Links (dort ggf. `127.0.0.1` durch die WLAN-Adresse erset
   Tageskarte oder der runde Plus-Button auf Handys. Titel, ganztägig oder mit
   Uhrzeit, Beginn und Ende, Personen, Ort und Notiz sind möglich. Mehrtägige
   Termine und Termine über Mitternacht (z. B. Silvester) werden unterstützt.
+- **Schneller eintragen:** Kleeblatt merkt sich auf jedem Gerät die zuletzt
+  genutzten Uhrzeiten und Personen und schlägt sie beim nächsten Termin vor.
+  Liegt zur gleichen Zeit schon ein Termin, erscheint ein Hinweis – speichern geht
+  trotzdem. Über **Kopieren** im Termin-Dialog wird ein Termin zur Vorlage für einen
+  neuen Termin.
 - **Termin bearbeiten oder löschen:** auf den Termin tippen. Im Dialog ändern und
   speichern oder unten links löschen.
 - **Personen:** Jede Person hat eine Farbe. Termine werden in der Farbe der ersten
@@ -436,6 +468,17 @@ auf Handys braucht ihr dafür die HTTPS-Adresse aus Abschnitt 6.
 **iPhone/iPad (Safari):** Teilen-Symbol → **Zum Home-Bildschirm** → „Öffnen als
 Web-App“ (bei iOS 26 standardmäßig an).
 
+### Ohne Verbindung (Offline)
+
+Kleeblatt merkt sich auf jedem Gerät die zuletzt geladenen Monate (bis zu 8) und
+die nächsten Termine. Ist das Tablet oder Handy gerade nicht erreichbar (kein
+WLAN, Flugmodus, Tunnel weg), zeigt die App den gespeicherten Stand mit dem
+Hinweis „Offline“: Monate durchblättern und Termine ansehen funktioniert weiter.
+Eintragen, Ändern, Löschen und Einstellungen sind erst wieder mit Verbindung
+möglich. Sobald die Verbindung zurück ist, aktualisiert sich die Anzeige von
+selbst. Beim Abmelden oder wenn die Anmeldung abläuft, wird die Offline-Kopie auf
+dem Gerät gelöscht. Die Offline-Daten liegen nur im Browser des jeweiligen Geräts.
+
 ### WLAN oder HTTPS?
 
 - **Im Heim-WLAN** (`http://192.168.1.50:8080`): praktisch für alle, die zu Hause
@@ -506,7 +549,37 @@ alle paar Stunden); die Datei bittet um Aktualisierung im 6-Stunden-Takt.
 
 Alle Daten liegen in `data/familycal.db` (SQLite) im Projektordner.
 
-**Sicherung:** Server stoppen (im Vordergrund mit `Strg + C`, sonst mit
+### Automatische Datensicherung
+
+Kleeblatt sichert die Datenbank jede Nacht automatisch (spätestens 5 Minuten nach
+Mitternacht, solange der Server läuft) in den Ordner `data/backups/`:
+
+- **Täglich:** die letzten 7 Tage (`daily-JJJJ-MM-TT.db`)
+- **Wöchentlich:** die letzten 4 Wochen (`weekly-JJJJ-Www.db`)
+- **Vor Wiederherstellungen:** die letzten 3 Sicherungen (`pre-restore-….db`)
+
+Unter **Einstellungen → Sicherung** seht ihr alle Sicherungen und könnt **Jetzt
+sichern** tippen, eine Sicherung **Herunterladen** oder eine frühere wiederherstellen.
+Beim Wiederherstellen legt Kleeblatt zuerst eine Sicherung des aktuellen Stands an,
+setzt den Kalender dann auf die gewählte Sicherung zurück und meldet andere Geräte
+ab. Termine, die nach der gewählten Sicherung eingetragen wurden, gehen verloren.
+
+Zusätzlich kopiert Kleeblatt die neueste Tagessicherung in den gemeinsamen Speicher
+des Tablets (`~/storage/shared/Kleeblatt-Backups/kleeblatt-backup.db`), sofern der
+Speicherzugriff erlaubt ist. Einmalig in Termux ausführen und die Android-Rückfrage
+bestätigen:
+
+```sh
+termux-setup-storage
+```
+
+Danach die nächste Sicherung abwarten oder unter **Einstellungen → Sicherung** auf
+**Jetzt sichern** tippen. Von dort lässt sich die Datei bequem auf einen USB-Stick
+oder in einen Cloud-Ordner kopieren. **Hinweis:** Sicherungen enthalten eure Termine,
+das Familienpasswort nur als Prüfsumme und die geheimen Abo-Links – bitte sicher
+aufbewahren und nicht weitergeben.
+
+**Manuelle Sicherung:** Server stoppen (im Vordergrund mit `Strg + C`, sonst mit
 `bash scripts/https.sh stop`), dann den Ordner `data/` komplett kopieren (z. B.
 auf eine SD-Karte oder per `termux-setup-storage` in den gemeinsamen Speicher).
 Danach den Server wieder starten. Alternativ mit installiertem `sqlite`:
@@ -516,8 +589,9 @@ pkg install -y sqlite
 sqlite3 data/familycal.db ".backup 'backup-$(date +%F).db'"
 ```
 
-**Wiederherstellen:** Server stoppen, `familycal.db` zurück nach `data/` kopieren,
-Server starten (bei eingerichtetem HTTPS mit `bash scripts/https.sh start`).
+**Wiederherstellen von Hand:** Server stoppen, `familycal.db` zurück nach `data/`
+kopieren, Server starten (bei eingerichtetem HTTPS mit `bash scripts/https.sh start`).
+Oder bequem über **Einstellungen → Sicherung → Wiederherstellen**.
 
 **HTTPS-Zugang:** Die HTTPS-Einrichtung steckt nicht in `data/`. In `.https.conf`
 stehen nur Name, zrok-Domain und Port; die zrok-Anmeldung liegt in `~/.zrok2` auf dem Tablet.
@@ -550,7 +624,9 @@ aktuelle Fassung nutzt.
 
 **Neu anfangen (alles zurücksetzen):** Server stoppen (`bash scripts/https.sh stop`
 oder `Strg + C`), `rm -rf data` ausführen und neu starten. Dann erscheint wieder
-der Einrichtungsassistent. Die HTTPS-Adresse bleibt dabei erhalten.
+der Einrichtungsassistent. Die HTTPS-Adresse bleibt dabei erhalten. Achtung:
+`rm -rf data` löscht auch `data/backups/` – wer die Sicherungen behalten will,
+kopiert den Ordner `data/backups/` vorher heraus.
 
 **Anderer Port:** `PORT=8090 python server.py` (z. B. wenn 8080 belegt ist).
 Mit HTTPS-Tunnel einmalig `PORT=8090 bash scripts/https.sh setup` ausführen; der
@@ -604,6 +680,7 @@ kleeblatt/
   db.py                   SQLite-Schema und Verbindungen
   security.py             PBKDF2-Passwort-Hashing
   holidays.py             OpenHolidays-Abruf, Cache, Ausfallsicherheit
+  backup.py               Automatische Sicherungen, Aufbewahrung, Wiederherstellen
   ical.py                 iCalendar-Export (RFC 5545)
   web.py                  HTTP-Server, JSON-API, iCal-Feed, statische Dateien
 static/
@@ -617,6 +694,8 @@ scripts/
 tests/
   test_kleeblatt.py       Unit- und API-Tests
 data/                     (wird zur Laufzeit angelegt; nicht im Git)
+  familycal.db            Termine, Personen, Einstellungen
+  backups/                Automatische Sicherungen (daily-, weekly-, pre-restore-)
 ```
 
 **API in Kurzform** (alle `/api/*`-Routen außer Health, Auth-Status, Setup und Login
@@ -637,12 +716,19 @@ brauchen das Session-Cookie):
 | `PUT/DELETE` | `/api/events/<id>` | Termin ändern/löschen |
 | `GET` | `/api/holidays?year=2026[&state=BY]` | Feiertage und Schulferien |
 | `POST` | `/api/calendar-token/regenerate` | Abo-Token erneuern |
+| `GET` | `/api/backups` | Sicherungen auflisten |
+| `POST` | `/api/backups/run` | Sicherung sofort anlegen |
+| `GET` | `/api/backups/<name>` | Sicherung herunterladen |
+| `POST` | `/api/backups/restore` | Sicherung wiederherstellen |
 | `GET` | `/calendar/<token>.ics[?holidays=1]` | iCal-Abo (Token statt Cookie) |
 
 **Sicherheit:** Familienpasswort mit PBKDF2-HMAC-SHA256 (240.000 Runden, Salt),
 HTTP-only-Session-Cookie (30 Tage, `SameSite=Lax`, bei HTTPS auch `Secure`),
 Login-Bremse gegen Passwort-Raten pro Besucher-IP (auch hinter zrok), serverseitige
-Eingabeprüfung, Content-Security-Policy.
+Eingabeprüfung, Content-Security-Policy. Schreibende Anfragen müssen als JSON
+kommen; das schützt zusätzlich vor Formular-Angriffen fremder Webseiten. Sicherungen
+werden nur an angemeldete Geräte ausgeliefert, vor dem Wiederherstellen geprüft und
+mit einer automatischen Vorsicherung abgesichert.
 Für Betrieb außerhalb des Heim-WLANs immer HTTPS über einen Reverse Proxy/Tunnel
 verwenden. Der mitgelieferte zrok-Tunnel setzt das Session-Cookie `Secure`; der
 zrok-Token wird nicht im Projekt gespeichert.
