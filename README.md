@@ -30,7 +30,7 @@ HTTPS-Adresse darauf zu.
 
 ## Schnellstart für das Tablet (Android 7.1.2)
 
-1. **Termux installieren:** [Termux 0.118.3 für 32-Bit-ARM herunterladen](https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_armeabi-v7a.apk)
+1. **Termux installieren:** [Termux 0.118.3)
    und auf dem Tablet installieren. Details stehen in Abschnitt 1.
 2. **Termux öffnen** und nacheinander eingeben:
 
@@ -65,10 +65,9 @@ HTTPS-Adresse darauf zu.
 - Ein Android-Tablet mit **Android 7 oder neuer**, WLAN und Ladekabel. Euer Samsung
   Galaxy Tab 2 P5100 mit Android 7.1.2 passt.
 - **Termux** vom offiziellen GitHub-Release. Für das P5100 (32-Bit-ARM) ist das die
-  Datei [`termux-app_v0.118.3+github-debug_armeabi-v7a.apk`](https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_armeabi-v7a.apk).
+
   Wichtig: **nicht** die Play-Store-Version nehmen.
 - Optional: **Termux:Boot** für den Autostart. Ebenfalls vom GitHub-Release:
-  [`termux-boot-app_v0.8.1+github.debug.apk`](https://github.com/termux/termux-boot/releases/download/v0.8.1/termux-boot-app_v0.8.1+github.debug.apk).
 - **Git** und **Python 3.8 oder neuer** (werden in Termux per `pkg install`
   installiert). Weitere Pakete braucht Kleeblatt nicht.
 - Für die App-Installation auf Handys und Zugriff von unterwegs: ein kostenloses
@@ -84,7 +83,7 @@ HTTPS-Adresse darauf zu.
 
 ### Termux installieren
 
-1. Auf dem Tablet die [Termux-APK für 32-Bit-ARM](https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_armeabi-v7a.apk)
+1. Auf dem Tablet die
    herunterladen. Der Link passt für das Samsung P5100 mit Android 7.1.2.
 2. Die APK antippen und die Installation bestätigen. Android fragt beim ersten Mal
    nach der Erlaubnis, Apps aus dieser Quelle zu installieren – hier zustimmen.
@@ -136,8 +135,7 @@ Im WLAN:           http://192.168.1.50:8080
 
 1. Auf dem Tablet einen Browser öffnen und `http://127.0.0.1:8080` aufrufen.
    Ist der eingebaute Browser zu alt, nehmt Firefox 143 aus dem
-   [Mozilla-Archiv](https://archive.mozilla.org/pub/fenix/releases/143.0.4/android/)
-   (Ordner `fenix-143.0.4-android-armeabi-v7a`).
+
 2. Der Einrichtungsassistent führt durch die ersten Schritte: Familienname,
    Bundesland, Familienpasswort und die ersten Personen.
 3. Auf Handys und iPads im gleichen WLAN die WLAN-Adresse öffnen, z. B.
