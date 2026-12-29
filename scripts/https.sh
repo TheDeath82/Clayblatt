@@ -55,6 +55,12 @@ find_python() {
 PYTHON_BIN="$(find_python || true)"
 PORT_VALUE="${KLEEBLATT_PORT:-${PORT:-8080}}"
 
+# Wächter: Prüft die öffentliche Adresse alle 30 Sekunden. Antwortet sie
+# dreimal hintereinander nicht, obwohl der lokale Server läuft, wird zrok2
+# neu gestartet (z. B. nach Standby oder Netzwerkwechsel).
+WATCHDOG_INTERVAL="${KLEEBLATT_WATCHDOG_INTERVAL:-30}"
+WATCHDOG_FAILS="${KLEEBLATT_WATCHDOG_FAILS:-3}"
+
 require_python() {
   if [ -z "$PYTHON_BIN" ]; then
     echo "Python wurde nicht gefunden. Bitte in Termux ausführen: pkg install -y python"
@@ -161,21 +167,70 @@ stop_server() {
   rm -f "$SERVER_PID_FILE"
 }
 
+watchdog_loop() {
+  # Prüft die öffentliche Adresse, solange zrok2 mit der PID $1 läuft.
+  # Scheitert die Prüfung WATCHDOG_FAILS-mal hintereinander, wird zrok2 beendet.
+  local child="$1"
+  local sleeper="" fails=0 url port
+  trap 'if [ -n "$sleeper" ]; then kill "$sleeper" 2>/dev/null || true; fi; exit 0' TERM INT
+  port="$(current_port)"
+  url="$(public_base_url)"
+  while kill -0 "$child" 2>/dev/null; do
+    sleep "$WATCHDOG_INTERVAL" &
+    sleeper=$!
+    wait "$sleeper" 2>/dev/null || true
+    sleeper=""
+    if ! kill -0 "$child" 2>/dev/null; then
+      break
+    fi
+    if ! local_health "$port"; then
+      # Ohne lokalen Server kann der Tunnel nichts liefern; kein Neustart.
+      continue
+    fi
+    if remote_health "$url"; then
+      if [ "$fails" -gt 0 ]; then
+        echo "[$(date '+%d.%m.%Y %H:%M:%S')] Öffentliche Adresse antwortet wieder."
+      fi
+      fails=0
+      continue
+    fi
+    fails=$((fails + 1))
+    echo "[$(date '+%d.%m.%Y %H:%M:%S')] Öffentliche Adresse antwortet nicht ($fails/$WATCHDOG_FAILS)."
+    if [ "$fails" -lt "$WATCHDOG_FAILS" ]; then
+      continue
+    fi
+    echo "[$(date '+%d.%m.%Y %H:%M:%S')] Wächter startet zrok2 neu."
+    kill "$child" 2>/dev/null || true
+    sleep 3 &
+    sleeper=$!
+    wait "$sleeper" 2>/dev/null || true
+    sleeper=""
+    kill -9 "$child" 2>/dev/null || true
+    break
+  done
+}
+
 supervise_loop() {
   # Läuft im Hintergrund und startet zrok2 nach einem Absturz neu.
   if ! command -v zrok2 >/dev/null 2>&1; then
     echo "[$(date '+%d.%m.%Y %H:%M:%S')] zrok2 wurde nicht gefunden."
     exit 1
   fi
-  local child=""
-  trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; fi; rm -f "$TUNNEL_CHILD_PID_FILE"; exit 0' TERM INT
+  local child="" watchdog=""
+  trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; fi; if [ -n "$watchdog" ]; then kill "$watchdog" 2>/dev/null || true; fi; rm -f "$TUNNEL_CHILD_PID_FILE"; exit 0' TERM INT
+  echo "[$(date '+%d.%m.%Y %H:%M:%S')] Wächter aktiv: prüft $(public_base_url) alle ${WATCHDOG_INTERVAL} Sekunden."
   while true; do
     echo "[$(date '+%d.%m.%Y %H:%M:%S')] Starte zrok2 für public:$ZROK_NAME ..."
     zrok2 share public --headless "$KLEEBLATT_TUNNEL_TARGET" -n "public:$ZROK_NAME" &
     child=$!
     echo "$child" > "$TUNNEL_CHILD_PID_FILE"
-    wait "$child"
+    watchdog_loop "$child" &
+    watchdog=$!
+    wait "$child" 2>/dev/null || true
     child=""
+    kill "$watchdog" 2>/dev/null || true
+    wait "$watchdog" 2>/dev/null || true
+    watchdog=""
     echo "[$(date '+%d.%m.%Y %H:%M:%S')] zrok2 wurde beendet. Neuer Versuch in 5 Sekunden ..."
     sleep 5
   done
