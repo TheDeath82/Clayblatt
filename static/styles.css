@@ -1591,6 +1591,21 @@ textarea:focus-visible {
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+/* Auf hellen Flächen (Tageskarte, Wandmodus) brauchen die Chips dunkle Schrift. */
+.day-card .holiday-chip.holiday-public,
+.wall-holidays .holiday-chip.holiday-public {
+  background: rgba(232, 162, 63, 0.2);
+  color: #7a4d08;
+  border-color: rgba(190, 120, 25, 0.3);
+}
+
+.day-card .holiday-chip.holiday-school,
+.wall-holidays .holiday-chip.holiday-school {
+  background: rgba(132, 98, 26, 0.12);
+  color: #6f5216;
+  border-color: rgba(132, 98, 26, 0.22);
+}
+
 .holiday-chip .icon {
   width: 12px;
   height: 12px;
@@ -2868,6 +2883,654 @@ textarea:focus-visible {
 
   .day-inner {
     min-height: 76px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Offline-Hinweis                                                     */
+/* ------------------------------------------------------------------ */
+
+.offline-banner {
+  display: flex;
+  align-items: flex-start;
+  background: #eef1ec;
+  border: 1px solid #d3dcd4;
+  color: #35483e;
+  border-radius: 12px;
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin-bottom: 8px;
+}
+
+.offline-banner .icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 7px;
+  margin-top: 1px;
+  color: #4c6a59;
+}
+
+/* ------------------------------------------------------------------ */
+/* Eintrags-Helfer: Uhrzeit-Vorschläge, Überschneidung, Kopieren       */
+/* ------------------------------------------------------------------ */
+
+.time-suggestions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.time-suggestions-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  margin-right: 6px;
+}
+
+.time-chip {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  margin: 2px 5px 2px 0;
+}
+
+.time-chip:hover {
+  background: var(--cream);
+  border-color: var(--ink-soft);
+}
+
+.conflict-hint {
+  display: flex;
+  align-items: flex-start;
+  background: #fdf1e2;
+  border: 1px solid #f0d5b8;
+  color: #7a4a1d;
+  border-radius: 12px;
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin-top: 8px;
+}
+
+.conflict-hint .icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 7px;
+  margin-top: 1px;
+  flex: 0 0 auto;
+}
+
+.modal-actions-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-left: -7px;
+}
+
+.modal-actions-left .btn {
+  margin-left: 7px;
+}
+
+.modal .input:disabled,
+.modal .textarea:disabled {
+  background: #f7f2e8;
+  color: var(--ink);
+  opacity: 1;
+  -webkit-text-fill-color: var(--ink);
+}
+
+.modal .segmented-btn:disabled,
+.modal .member-chip:disabled {
+  cursor: default;
+}
+
+.modal .member-chip:disabled:not(.is-selected) {
+  opacity: 0.55;
+}
+
+.offline-note {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Einstellungen: Datensicherung                                       */
+/* ------------------------------------------------------------------ */
+
+.backup-list {
+  margin: 10px 0 2px;
+}
+
+.backup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  background: #fffdf9;
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+
+.backup-info {
+  min-width: 0;
+  flex: 1 1 200px;
+  margin-right: 10px;
+}
+
+.backup-title {
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.backup-when {
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.backup-meta {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.backup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.backup-actions .btn {
+  padding: 7px 11px;
+  font-size: 12px;
+  margin: 2px 6px 0 0;
+}
+
+.backup-actions .btn:last-child {
+  margin-right: 0;
+}
+
+.btn-restore-backup {
+  color: #8b4a20;
+  border-color: #e3c8ae;
+  background: #fff8ef;
+}
+
+.btn-restore-backup:hover {
+  background: #fdf0e0;
+}
+
+.backup-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 12px 0 2px;
+}
+
+.backup-toolbar .btn {
+  margin-right: 7px;
+}
+
+.backup-note {
+  margin-top: 14px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Wandmodus (Küchenwand)                                              */
+/* ------------------------------------------------------------------ */
+
+.wall-screen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  padding: 3vh 3.2vw 2.2vh;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle at 10% 4%, rgba(232, 162, 63, 0.13), rgba(232, 162, 63, 0) 34%),
+    radial-gradient(circle at 94% 96%, rgba(47, 107, 85, 0.10), rgba(47, 107, 85, 0) 36%);
+  color: var(--ink);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wall-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+}
+
+.wall-brand {
+  display: flex;
+  align-items: center;
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  min-width: 0;
+}
+
+.wall-brand img {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  margin-right: 10px;
+  flex: 0 0 auto;
+}
+
+.wall-brand span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wall-exit {
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-soft);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-left: 10px;
+}
+
+.wall-exit .icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+}
+
+.wall-exit:hover {
+  background: var(--cream);
+  color: var(--ink);
+}
+
+.wall-main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 1.5vh 0;
+  min-height: 0;
+}
+
+.wall-clock-block {
+  text-align: center;
+  margin-bottom: 2.4vh;
+  flex: 0 0 auto;
+}
+
+.wall-clock {
+  font-family: var(--serif);
+  font-weight: 700;
+  font-size: 19vmin;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  color: var(--pine);
+}
+
+.wall-today {
+  margin-top: 1.1vh;
+  font-size: 3vmin;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  padding: 0 14px;
+}
+
+.wall-days {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+}
+
+.wall-day {
+  flex: 1 1 50%;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  padding: 2.2vh 2.2vw;
+  box-shadow: 0 14px 36px rgba(40, 56, 46, 0.06);
+  margin: 0 0.8vw;
+}
+
+.wall-day:first-child {
+  margin-left: 0;
+}
+
+.wall-day:last-child {
+  margin-right: 0;
+}
+
+.wall-day-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line-soft);
+  padding-bottom: 1.2vh;
+  margin-bottom: 1.4vh;
+}
+
+.wall-day-label {
+  font-family: var(--serif);
+  font-size: 4.6vmin;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.wall-day-date {
+  font-size: 2.1vmin;
+  font-weight: 700;
+  color: var(--ink-soft);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-left: 10px;
+}
+
+.wall-event {
+  display: flex;
+  align-items: center;
+  background: var(--c-soft);
+  color: var(--c-soft-ink);
+  border-radius: 16px;
+  padding: 1.6vh 1.2vw;
+  margin-bottom: 1.2vh;
+}
+
+.wall-event-bar {
+  width: 6px;
+  align-self: stretch;
+  border-radius: 4px;
+  background: var(--c);
+  margin-right: 1.1vw;
+  flex: 0 0 auto;
+}
+
+.wall-event-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.wall-event-title {
+  font-family: var(--serif);
+  font-size: 3.2vmin;
+  font-weight: 700;
+  line-height: 1.15;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.wall-event-meta {
+  font-size: 2.3vmin;
+  font-weight: 600;
+  margin-top: 0.5vh;
+  opacity: 0.9;
+  word-wrap: break-word;
+}
+
+.wall-event-avatars {
+  margin-left: 1vw;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.wall-empty {
+  font-size: 2.8vmin;
+  color: var(--ink-muted);
+  font-weight: 600;
+  padding: 2vh 0 0.6vh;
+}
+
+.wall-holidays {
+  margin-bottom: 1.2vh;
+}
+
+.wall-holidays .holiday-chip {
+  font-size: 2.1vmin;
+}
+
+.wall-message {
+  text-align: center;
+  font-size: 3.1vmin;
+  font-family: var(--serif);
+  color: var(--ink-soft);
+  padding: 4vh 0;
+}
+
+.wall-retry {
+  margin-top: 14px;
+}
+
+.wall-foot {
+  flex: 0 0 auto;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  min-height: 16px;
+}
+
+/* Nachtansicht: zwischen 21 und 7 Uhr wird die Wand ruhig und dunkel. */
+.wall-screen.is-night {
+  background-color: #0b0f0d;
+  background-image: none;
+  color: #9aa79f;
+}
+
+.wall-screen.is-night .wall-clock {
+  color: #c9d4cc;
+}
+
+.wall-screen.is-night .wall-today,
+.wall-screen.is-night .wall-brand {
+  color: #87958c;
+}
+
+.wall-screen.is-night .wall-day {
+  background: #101713;
+  border-color: #1b2620;
+  box-shadow: none;
+}
+
+.wall-screen.is-night .wall-day-head {
+  border-color: #1c2822;
+}
+
+.wall-screen.is-night .wall-day-label {
+  color: #b9c6be;
+}
+
+.wall-screen.is-night .wall-day-date,
+.wall-screen.is-night .wall-empty,
+.wall-screen.is-night .wall-event-meta,
+.wall-screen.is-night .wall-foot,
+.wall-screen.is-night .wall-message {
+  color: #748278;
+}
+
+.wall-screen.is-night .wall-event {
+  background: #16211b;
+  color: #a9b8af;
+}
+
+.wall-screen.is-night .wall-exit {
+  color: #8a988f;
+  border-color: #24322a;
+}
+
+.wall-screen.is-night .wall-exit:hover {
+  background: #141d18;
+  color: #b9c6be;
+}
+
+.wall-screen.is-night .wall-event .avatar {
+  opacity: 0.72;
+}
+
+.wall-screen.is-night .wall-holidays .holiday-chip.holiday-public {
+  background: rgba(232, 162, 63, 0.16);
+  color: #e8c58d;
+  border-color: rgba(232, 162, 63, 0.22);
+}
+
+.wall-screen.is-night .wall-holidays .holiday-chip.holiday-school {
+  background: rgba(255, 255, 255, 0.06);
+  color: #a9b8af;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 900px), (orientation: portrait) {
+  .wall-screen {
+    padding: 16px 16px 12px;
+  }
+
+  .wall-clock {
+    font-size: 22vmin;
+  }
+
+  .wall-today {
+    font-size: 14px;
+    letter-spacing: 0.08em;
+    margin-top: 8px;
+  }
+
+  .wall-clock-block {
+    margin-bottom: 16px;
+  }
+
+  .wall-main {
+    justify-content: flex-start;
+  }
+
+  .wall-days {
+    flex-direction: column;
+  }
+
+  .wall-day {
+    flex: 0 0 auto;
+    margin: 0 0 12px 0;
+    padding: 16px 16px;
+    border-radius: 22px;
+  }
+
+  .wall-day-label {
+    font-size: 26px;
+  }
+
+  .wall-day-date {
+    font-size: 12px;
+  }
+
+  .wall-event {
+    padding: 10px 12px;
+    border-radius: 14px;
+    margin-bottom: 8px;
+  }
+
+  .wall-event-bar {
+    width: 5px;
+    margin-right: 10px;
+  }
+
+  .wall-event-title {
+    font-size: 20px;
+  }
+
+  .wall-event-meta {
+    font-size: 14px;
+  }
+
+  .wall-event-avatars {
+    margin-left: 8px;
+  }
+
+  .wall-empty {
+    font-size: 16px;
+    padding: 8px 0 4px;
+  }
+
+  .wall-message {
+    font-size: 18px;
+    padding: 20px 0;
+  }
+
+  .wall-holidays .holiday-chip {
+    font-size: 12px;
+  }
+}
+
+@media (max-height: 520px) {
+  .wall-clock {
+    font-size: 15vmin;
+  }
+
+  .wall-clock-block {
+    margin-bottom: 8px;
+  }
+
+  .wall-day-label {
+    font-size: 22px;
+  }
+
+  .wall-event-title {
+    font-size: 18px;
+  }
+
+  .wall-event-meta {
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 640px) {
+  .modal-actions-left {
+    width: 100%;
+    margin-left: 0;
+    margin-bottom: 2px;
+  }
+
+  .modal-actions-left .btn {
+    margin-left: 0;
+    margin-right: 6px;
+    flex: 1 1 auto;
+  }
+
+  .backup-actions {
+    width: 100%;
+  }
+
+  .backup-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .backup-toolbar .btn {
+    margin-bottom: 6px;
   }
 }
 
