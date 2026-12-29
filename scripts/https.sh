@@ -19,6 +19,7 @@ PROJECT_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 CONF_FILE="$PROJECT_DIR/.https.conf"
 DATA_DIR="$PROJECT_DIR/data"
 SERVER_PID_FILE="$DATA_DIR/kleeblatt-server.pid"
+SERVER_WATCH_PID_FILE="$DATA_DIR/kleeblatt-server-watchdog.pid"
 SERVER_LOG="$DATA_DIR/kleeblatt-server.log"
 TUNNEL_PID_FILE="$DATA_DIR/kleeblatt-tunnel.pid"
 TUNNEL_CHILD_PID_FILE="$DATA_DIR/kleeblatt-tunnel-child.pid"
@@ -55,9 +56,9 @@ find_python() {
 PYTHON_BIN="$(find_python || true)"
 PORT_VALUE="${KLEEBLATT_PORT:-${PORT:-8080}}"
 
-# Wächter: Prüft die öffentliche Adresse alle 30 Sekunden. Antwortet sie
-# dreimal hintereinander nicht, obwohl der lokale Server läuft, wird zrok2
-# neu gestartet (z. B. nach Standby oder Netzwerkwechsel).
+# Wächter für Server und Tunnel: Sie prüfen alle 30 Sekunden. Antworten der
+# lokale Server oder die öffentliche Adresse dreimal hintereinander nicht,
+# wird der Server bzw. zrok2 neu gestartet.
 WATCHDOG_INTERVAL="${KLEEBLATT_WATCHDOG_INTERVAL:-30}"
 WATCHDOG_FAILS="${KLEEBLATT_WATCHDOG_FAILS:-3}"
 
@@ -75,7 +76,7 @@ current_port() {
 public_base_url() {
   if [ -n "${KLEEBLATT_PUBLIC_BASE_URL:-}" ]; then
     printf '%s\n' "${KLEEBLATT_PUBLIC_BASE_URL%/}"
-  else
+  elif [ -n "$ZROK_NAME" ]; then
     printf 'https://%s.%s\n' "$ZROK_NAME" "$ZROK_DOMAIN"
   fi
 }
@@ -162,9 +163,82 @@ stop_server() {
   pid="$(cat "$SERVER_PID_FILE" 2>/dev/null || true)"
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
     kill "$pid" 2>/dev/null || true
+    local i=0
+    while [ "$i" -lt 10 ] && kill -0 "$pid" 2>/dev/null; do
+      i=$((i + 1))
+      sleep 0.3
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -9 "$pid" 2>/dev/null || true
+    fi
     echo "Kleeblatt gestoppt."
   fi
   rm -f "$SERVER_PID_FILE"
+}
+
+start_server_watchdog_bg() {
+  if [ -f "$SERVER_WATCH_PID_FILE" ]; then
+    local old_pid
+    old_pid="$(cat "$SERVER_WATCH_PID_FILE" 2>/dev/null || true)"
+    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  mkdir -p "$DATA_DIR"
+  rm -f "$SERVER_WATCH_PID_FILE"
+  nohup bash "$SCRIPT_PATH" _watch_server >> "$SERVER_LOG" 2>&1 &
+  echo $! > "$SERVER_WATCH_PID_FILE"
+}
+
+stop_server_watchdog() {
+  if [ ! -f "$SERVER_WATCH_PID_FILE" ]; then
+    return 0
+  fi
+  local pid
+  pid="$(cat "$SERVER_WATCH_PID_FILE" 2>/dev/null || true)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    local i=0
+    while [ "$i" -lt 10 ] && kill -0 "$pid" 2>/dev/null; do
+      i=$((i + 1))
+      sleep 0.3
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+  fi
+  rm -f "$SERVER_WATCH_PID_FILE"
+}
+
+watch_server_loop() {
+  # Läuft im Hintergrund und startet Kleeblatt neu, wenn der lokale Server
+  # nicht mehr antwortet.
+  local sleeper="" fails=0 port
+  trap 'if [ -n "$sleeper" ]; then kill "$sleeper" 2>/dev/null || true; fi; exit 0' TERM INT
+  port="$(current_port)"
+  echo "[$(date '+%d.%m.%Y %H:%M:%S')] Server-Wächter aktiv: prüft 127.0.0.1:$port alle ${WATCHDOG_INTERVAL} Sekunden."
+  while true; do
+    sleep "$WATCHDOG_INTERVAL" &
+    sleeper=$!
+    wait "$sleeper" 2>/dev/null || true
+    sleeper=""
+    if local_health "$port"; then
+      if [ "$fails" -gt 0 ]; then
+        echo "[$(date '+%d.%m.%Y %H:%M:%S')] Kleeblatt antwortet wieder."
+      fi
+      fails=0
+      continue
+    fi
+    fails=$((fails + 1))
+    echo "[$(date '+%d.%m.%Y %H:%M:%S')] Kleeblatt antwortet nicht lokal ($fails/$WATCHDOG_FAILS)."
+    if [ "$fails" -lt "$WATCHDOG_FAILS" ]; then
+      continue
+    fi
+    echo "[$(date '+%d.%m.%Y %H:%M:%S')] Server-Wächter startet Kleeblatt neu."
+    fails=0
+    stop_server
+    start_server_bg
+  done
 }
 
 watchdog_loop() {
@@ -471,6 +545,7 @@ EOF
   ZROK_DOMAIN="$domain"
 
   start_server_bg || exit 1
+  start_server_watchdog_bg
   start_tunnel_bg || exit 1
 
   local url
@@ -503,6 +578,7 @@ EOF
 cmd_start() {
   require_python
   start_server_bg || exit 1
+  start_server_watchdog_bg
   if [ -n "$ZROK_NAME" ]; then
     start_tunnel_bg || exit 1
   else
@@ -512,6 +588,7 @@ cmd_start() {
 
 cmd_stop() {
   stop_tunnel
+  stop_server_watchdog
   stop_server
 }
 
@@ -588,6 +665,9 @@ case "${1:-help}" in
     ;;
   _supervise)
     supervise_loop
+    ;;
+  _watch_server)
+    watch_server_loop
     ;;
   *)
     usage
