@@ -76,7 +76,7 @@ current_port() {
 public_base_url() {
   if [ -n "${KLEEBLATT_PUBLIC_BASE_URL:-}" ]; then
     printf '%s\n' "${KLEEBLATT_PUBLIC_BASE_URL%/}"
-  elif [ -n "$ZROK_NAME" ]; then
+  else
     printf 'https://%s.%s\n' "$ZROK_NAME" "$ZROK_DOMAIN"
   fi
 }
