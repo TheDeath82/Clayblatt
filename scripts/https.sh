@@ -23,6 +23,7 @@ SERVER_WATCH_PID_FILE="$DATA_DIR/kleeblatt-server-watchdog.pid"
 SERVER_LOG="$DATA_DIR/kleeblatt-server.log"
 TUNNEL_PID_FILE="$DATA_DIR/kleeblatt-tunnel.pid"
 TUNNEL_CHILD_PID_FILE="$DATA_DIR/kleeblatt-tunnel-child.pid"
+TUNNEL_WATCH_PID_FILE="$DATA_DIR/kleeblatt-tunnel-watchdog.pid"
 TUNNEL_LOG="$DATA_DIR/kleeblatt-tunnel.log"
 
 ZROK_NAME=""
@@ -291,7 +292,7 @@ supervise_loop() {
     exit 1
   fi
   local child="" watchdog=""
-  trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; fi; if [ -n "$watchdog" ]; then kill "$watchdog" 2>/dev/null || true; fi; rm -f "$TUNNEL_CHILD_PID_FILE"; exit 0' TERM INT
+  trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; fi; if [ -n "$watchdog" ]; then kill "$watchdog" 2>/dev/null || true; fi; rm -f "$TUNNEL_CHILD_PID_FILE" "$TUNNEL_WATCH_PID_FILE"; exit 0' TERM INT
   echo "[$(date '+%d.%m.%Y %H:%M:%S')] Wächter aktiv: prüft $(public_base_url) alle ${WATCHDOG_INTERVAL} Sekunden."
   while true; do
     echo "[$(date '+%d.%m.%Y %H:%M:%S')] Starte zrok2 für public:$ZROK_NAME ..."
@@ -300,10 +301,12 @@ supervise_loop() {
     echo "$child" > "$TUNNEL_CHILD_PID_FILE"
     watchdog_loop "$child" &
     watchdog=$!
+    echo "$watchdog" > "$TUNNEL_WATCH_PID_FILE"
     wait "$child" 2>/dev/null || true
     child=""
     kill "$watchdog" 2>/dev/null || true
     wait "$watchdog" 2>/dev/null || true
+    rm -f "$TUNNEL_WATCH_PID_FILE"
     watchdog=""
     echo "[$(date '+%d.%m.%Y %H:%M:%S')] zrok2 wurde beendet. Neuer Versuch in 5 Sekunden ..."
     sleep 5
@@ -373,7 +376,7 @@ stop_tunnel() {
       kill "$child" 2>/dev/null || true
     fi
   fi
-  rm -f "$TUNNEL_PID_FILE" "$TUNNEL_CHILD_PID_FILE"
+  rm -f "$TUNNEL_PID_FILE" "$TUNNEL_CHILD_PID_FILE" "$TUNNEL_WATCH_PID_FILE"
   echo "HTTPS-Tunnel gestoppt."
 }
 
@@ -592,31 +595,40 @@ cmd_stop() {
   stop_server
 }
 
+pid_file_alive() {
+  local pid
+  pid="$(cat "$1" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
 cmd_status() {
   require_python
-  local port
+  local port url
   port="$(current_port)"
   if local_health "$port"; then
     echo "Kleeblatt-Server (Port $port): läuft"
   else
     echo "Kleeblatt-Server (Port $port): läuft nicht"
   fi
+  if pid_file_alive "$SERVER_WATCH_PID_FILE"; then
+    echo "Server-Wächter: läuft"
+  else
+    echo "Server-Wächter: läuft nicht"
+  fi
   if [ -z "$ZROK_NAME" ]; then
     echo "HTTPS: noch nicht eingerichtet"
     return 0
   fi
-  if [ -f "$TUNNEL_PID_FILE" ]; then
-    local pid
-    pid="$(cat "$TUNNEL_PID_FILE" 2>/dev/null || true)"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      echo "zrok-Tunnel: läuft"
-    else
-      echo "zrok-Tunnel: läuft nicht"
-    fi
+  if pid_file_alive "$TUNNEL_PID_FILE"; then
+    echo "zrok-Tunnel: läuft"
   else
     echo "zrok-Tunnel: läuft nicht"
   fi
-  local url
+  if pid_file_alive "$TUNNEL_WATCH_PID_FILE"; then
+    echo "Tunnel-Wächter: läuft"
+  else
+    echo "Tunnel-Wächter: läuft nicht"
+  fi
   url="$(public_base_url)"
   if remote_health "$url"; then
     echo "Internetadresse: $url (erreichbar)"
