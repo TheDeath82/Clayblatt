@@ -4,6 +4,7 @@ import http.cookiejar
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -12,13 +13,14 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from kleeblatt import db, holidays, ical, security, web  # noqa: E402
+from kleeblatt import backup, db, holidays, ical, security, web  # noqa: E402
 
 
 class TempDatabaseMixin:
@@ -249,6 +251,159 @@ class ICalTests(unittest.TestCase):
         self.assertNotIn("Weihnachtsferien", again)
 
 
+class BackupTests(TempDatabaseMixin, unittest.TestCase):
+    def setUp(self):
+        self.make_temp_db()
+        db.set_setting(self.conn, "family_name", "Familie Test")
+        db.set_setting(self.conn, "state", "BY")
+        db.set_setting(self.conn, "password_hash", security.hash_password("geheim123"))
+        db.set_setting(self.conn, "calendar_token", "tok")
+        self.conn.commit()
+        self._shared_tmp = tempfile.TemporaryDirectory()
+        self._old_shared_env = os.environ.get("KLEEBLATT_SHARED_BACKUP_DIR")
+        os.environ["KLEEBLATT_SHARED_BACKUP_DIR"] = self._shared_tmp.name
+        self.addCleanup(self._cleanup_shared)
+
+    def _cleanup_shared(self):
+        if self._old_shared_env is None:
+            os.environ.pop("KLEEBLATT_SHARED_BACKUP_DIR", None)
+        else:
+            os.environ["KLEEBLATT_SHARED_BACKUP_DIR"] = self._old_shared_env
+        self._shared_tmp.cleanup()
+
+    def _insert_event(self, title, day="2026-12-24"):
+        self.conn.execute(
+            "INSERT INTO events (title, description, location, all_day, start_date, "
+            "start_time, end_date, end_time, created_at, updated_at) "
+            "VALUES (?, '', '', 1, ?, NULL, ?, NULL, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+            (title, day, day),
+        )
+        self.conn.commit()
+
+    def test_daily_weekly_retention_and_mirror(self):
+        now = datetime(2026, 12, 27, 3, 0, 0)
+        created = backup.maybe_run_daily(now)
+        self.assertEqual(sorted(created), ["daily-2026-12-27.db", "weekly-2026-W52.db"])
+        # Ein zweiter Lauf am selben Tag legt nichts Neues an.
+        self.assertEqual(backup.maybe_run_daily(now), [])
+        # Gemeinsamer Speicher enthält die neueste Tagessicherung.
+        shared_file = Path(self._shared_tmp.name) / backup.SHARED_FILE_NAME
+        self.assertTrue(shared_file.is_file())
+        self.assertEqual(shared_file.read_bytes()[:16], b"SQLite format 3\x00")
+        # Aufbewahrung: höchstens 7 Tages- und 4 Wochenstände.
+        directory = backup.backup_dir()
+        for day in range(1, 12):
+            (directory / "daily-2026-11-{:02d}.db".format(day)).write_bytes(b"x")
+        for week in range(40, 51):
+            (directory / "weekly-2026-W{:02d}.db".format(week)).write_bytes(b"x")
+        (directory / "not-a-backup.txt").write_text("bleibt")
+        backup._prune_unlocked()
+        dailies = sorted(p.name for p in directory.glob("daily-*.db"))
+        weeklies = sorted(p.name for p in directory.glob("weekly-*.db"))
+        self.assertEqual(len(dailies), backup.DAILY_KEEP)
+        self.assertIn("daily-2026-12-27.db", dailies)
+        self.assertEqual(len(weeklies), backup.WEEKLY_KEEP)
+        self.assertIn("weekly-2026-W52.db", weeklies)
+        self.assertTrue((directory / "not-a-backup.txt").exists())
+
+    def test_run_now_and_restore(self):
+        self._insert_event("Vorher")
+        payload = backup.run_now()
+        daily = [item["name"] for item in payload["backups"] if item["kind"] == "daily"][0]
+        self._insert_event("Nachher", "2026-12-25")
+        self.assertIsNotNone(backup.resolve_backup(daily))
+        backup.restore_backup(daily)
+        conn = db.connect()
+        try:
+            titles = [r["title"] for r in conn.execute("SELECT title FROM events ORDER BY id")]
+        finally:
+            conn.close()
+        self.assertEqual(titles, ["Vorher"])
+        # Vor der Wiederherstellung wurde der Zwischenstand gesichert.
+        pre_files = sorted(backup.backup_dir().glob("pre-restore-*.db"))
+        self.assertEqual(len(pre_files), 1)
+        self.assertIn(pre_files[0].name, [item["name"] for item in backup.list_backups()])
+        pre_conn = sqlite3.connect(str(pre_files[0]))
+        try:
+            pre_titles = [r[0] for r in pre_conn.execute("SELECT title FROM events ORDER BY id")]
+        finally:
+            pre_conn.close()
+        self.assertEqual(pre_titles, ["Vorher", "Nachher"])
+        # Gemeinsamer Speicher wurde auf den wiederhergestellten Stand gebracht.
+        shared = sqlite3.connect(str(Path(self._shared_tmp.name) / backup.SHARED_FILE_NAME))
+        try:
+            shared_titles = [r[0] for r in shared.execute("SELECT title FROM events ORDER BY id")]
+        finally:
+            shared.close()
+        self.assertEqual(shared_titles, ["Vorher"])
+
+    def test_invalid_backups_rejected(self):
+        self._insert_event("Bleibt")
+        backup.run_now()
+        # Pfad-Ausbruch und unbekannte Namen werden abgelehnt.
+        self.assertIsNone(backup.resolve_backup("../familycal.db"))
+        self.assertIsNone(backup.resolve_backup("daily-2020-01-01.db"))
+        with self.assertRaises(backup.BackupError):
+            backup.restore_backup("../familycal.db")
+        # Beschädigte Datei mit passendem Namen.
+        bad = backup.backup_dir() / "daily-2020-01-01.db"
+        bad.write_bytes(b"kein sqlite")
+        with self.assertRaises(backup.BackupError):
+            backup.restore_backup(bad.name)
+        # Fremde SQLite-Datei ohne Kleeblatt-Tabellen.
+        foreign = backup.backup_dir() / "daily-2020-01-02.db"
+        foreign_conn = sqlite3.connect(str(foreign))
+        foreign_conn.execute("CREATE TABLE x (id INTEGER)")
+        foreign_conn.commit()
+        foreign_conn.close()
+        with self.assertRaises(backup.BackupError):
+            backup.restore_backup(foreign.name)
+        # Der aktuelle Stand ist unverändert.
+        conn = db.connect()
+        try:
+            titles = [r["title"] for r in conn.execute("SELECT title FROM events")]
+        finally:
+            conn.close()
+        self.assertEqual(titles, ["Bleibt"])
+
+    def test_run_requires_setup(self):
+        self.conn.execute("DELETE FROM settings WHERE key = 'password_hash'")
+        self.conn.commit()
+        with self.assertRaises(backup.BackupError):
+            backup.run_now()
+        self.assertEqual(backup.maybe_run_daily(), [])
+
+
+class LargeEventListTests(TempDatabaseMixin, unittest.TestCase):
+    def setUp(self):
+        self.make_temp_db()
+
+    def test_list_events_with_more_than_sqlite_variable_limit(self):
+        now = "2026-12-01T00:00:00Z"
+        self.conn.execute(
+            "INSERT INTO members (name, color, created_at) VALUES ('Anna', 'coral', ?)",
+            (now,),
+        )
+        member_id = self.conn.execute("SELECT id FROM members").fetchone()["id"]
+        rows = []
+        for i in range(1100):
+            day = "2026-12-{:02d}".format((i % 28) + 1)
+            rows.append(("Termin {}".format(i), "", "", 1, day, None, day, None, now, now))
+        self.conn.executemany(
+            "INSERT INTO events (title, description, location, all_day, start_date, start_time, "
+            "end_date, end_time, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+        self.conn.executemany(
+            "INSERT INTO event_members (event_id, member_id) VALUES (?, ?)",
+            [(i, member_id) for i in range(1, 1101)],
+        )
+        self.conn.commit()
+        events = web._list_events(self.conn)
+        self.assertEqual(len(events), 1100)
+        self.assertTrue(all(event["memberIds"] == [member_id] for event in events))
+
+
 class ApiClient:
     def __init__(self, base_url):
         self.base_url = base_url
@@ -337,6 +492,7 @@ class ApiFlowTests(unittest.TestCase):
         self.assertEqual(client.request("GET", "/sw.js")[0], 200)
         self.assertEqual(client.request("GET", "/icons/icon-192.png")[0], 200)
         self.assertEqual(client.request("GET", "/..%2f..%2fserver.py")[0], 404)
+        self.assertEqual(client.request("GET", "/foo%00.txt")[0], 404)
         self.assertEqual(client.request("GET", "/api/gibtsnicht")[0], 404)
         self.assertEqual(client.json("GET", "/api/health")[2]["ok"], True)
 
@@ -390,6 +546,16 @@ class ApiFlowTests(unittest.TestCase):
         self.assertTrue(data["authenticated"])
         self.assertEqual(data["app"]["familyName"], "Familie Test")
         self.assertEqual(other.request("GET", "/api/app")[0], 401)
+
+        # Mitglieder: Groß-/Kleinschreibung auch bei Umlauten eindeutig.
+        status, _, data = client.json("POST", "/api/members", {"name": "Änne"})
+        self.assertEqual(status, 201, data)
+        self.assertEqual(data["members"][2]["color"], "honey")
+        self.assertEqual(client.json("POST", "/api/members", {"name": "änne"})[0], 409)
+        aenne_id = data["members"][2]["id"]
+        status, _, data = client.json("DELETE", "/api/members/{}".format(aenne_id))
+        self.assertEqual(status, 200, data)
+        self.assertEqual(len(data["members"]), 2)
 
         # Mitglieder.
         status, _, data = client.json("POST", "/api/members", {"name": "Carla"})
@@ -532,6 +698,80 @@ class ApiFlowTests(unittest.TestCase):
         self.assertEqual(client.json("DELETE", "/api/events/{}".format(event2["id"]))[0], 404)
         status, _, data = client.json("GET", "/api/events?start=2027-01-01&end=2027-01-31")
         self.assertEqual(data["events"], [])
+
+        # Datensicherung: anlegen, auflisten, herunterladen, wiederherstellen.
+        anon = ApiClient(self.base)
+        self.assertEqual(anon.request("GET", "/api/backups")[0], 401)
+        status, _, data = client.json("GET", "/api/backups")
+        self.assertEqual(status, 200, data)
+        self.assertIsInstance(data["backups"], list)
+        status, _, data = client.json("POST", "/api/backups/run", {})
+        self.assertEqual(status, 200, data)
+        names = [item["name"] for item in data["backups"]]
+        daily_names = [n for n in names if n.startswith("daily-")]
+        self.assertEqual(len(daily_names), 1)
+        daily_name = daily_names[0]
+        self.assertTrue(any(n.startswith("weekly-") for n in names))
+        # Download liefert eine SQLite-Datei, nur für Angemeldete.
+        status, headers, raw = client.request("GET", "/api/backups/" + daily_name)
+        self.assertEqual(status, 200)
+        self.assertEqual(raw[:16], b"SQLite format 3\x00")
+        self.assertIn("attachment", headers.get("Content-Disposition", ""))
+        self.assertEqual(anon.request("GET", "/api/backups/" + daily_name)[0], 401)
+        self.assertEqual(client.request("GET", "/api/backups/../familycal.db")[0], 404)
+        self.assertEqual(client.request("GET", "/api/backups/gibtsnicht.db")[0], 404)
+        self.assertEqual(client.json("POST", "/api/backups/restore", {"name": "../familycal.db"})[0], 404)
+        self.assertEqual(client.json("POST", "/api/backups/restore", {})[0], 400)
+
+        # Wiederherstellen: Termin nach der Sicherung verschwindet, andere
+        # Geräte werden abgemeldet, dieses Gerät bleibt angemeldet.
+        status, _, data = client.json("POST", "/api/events", {
+            "title": "Nach der Sicherung",
+            "allDay": True,
+            "startDate": "2027-02-10",
+            "endDate": "2027-02-10",
+            "memberIds": [],
+        })
+        self.assertEqual(status, 201, data)
+        other_device = ApiClient(self.base)
+        self.assertEqual(other_device.json("POST", "/api/login", {"password": "geheim123"})[0], 200)
+        old_cookie = "; ".join("{}={}".format(c.name, c.value) for c in client.jar)
+        self.assertTrue(old_cookie)
+        status, _, data = client.json("POST", "/api/backups/restore", {"name": daily_name})
+        self.assertEqual(status, 200, data)
+        self.assertIn("app", data)
+        self.assertEqual(data["app"]["familyName"], "Familie Test2")
+        self.assertEqual(client.request("GET", "/api/app")[0], 200)
+        self.assertEqual(other_device.request("GET", "/api/app")[0], 401)
+        # Auch die Sitzung, die schon vor der Sicherung bestand, ist ungültig.
+        old_req = urllib.request.Request(
+            self.base + "/api/app",
+            headers={"Accept": "application/json", "Cookie": old_cookie},
+        )
+        try:
+            with urllib.request.urlopen(old_req, timeout=5) as old_resp:
+                old_status = old_resp.status
+        except urllib.error.HTTPError as exc:
+            old_status = exc.code
+        self.assertEqual(old_status, 401)
+        status, _, data = client.json("GET", "/api/events?start=2027-02-01&end=2027-02-28")
+        self.assertEqual(data["events"], [])
+        status, _, data = client.json("GET", "/api/backups")
+        self.assertTrue(any(item["kind"] == "pre-restore" for item in data["backups"]))
+
+        # CSRF-Schutz: schreibende Anfragen müssen JSON sein.
+        plain_req = urllib.request.Request(
+            self.base + "/api/login",
+            data=b'{"password": "geheim123"}',
+            method="POST",
+            headers={"Content-Type": "text/plain"},
+        )
+        try:
+            urllib.request.urlopen(plain_req, timeout=5)
+            plain_status = 200
+        except urllib.error.HTTPError as exc:
+            plain_status = exc.code
+        self.assertEqual(plain_status, 415)
 
         # Passwort ändern: andere Sitzung wird abgemeldet, aktuelle bleibt.
         status, _, data = other.json("POST", "/api/login", {"password": "geheim123"})
