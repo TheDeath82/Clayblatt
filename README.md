@@ -30,8 +30,9 @@ HTTPS-Adresse darauf zu.
 
 ## Schnellstart für das Tablet (Android 7.1.2)
 
-1. **Termux installieren:** [Termux 0.118.3)
-   und auf dem Tablet installieren. Details stehen in Abschnitt 1.
+1. **Termux installieren:** Termux 0.118.3 für 32-Bit-ARM auf dem Tablet
+   installieren (Datei `termux-app_v0.118.3+github-debug_armeabi-v7a.apk` aus dem
+   offiziellen Termux-Release). Details stehen in Abschnitt 1.
 2. **Termux öffnen** und nacheinander eingeben:
 
    ```sh
@@ -64,10 +65,11 @@ HTTPS-Adresse darauf zu.
 
 - Ein Android-Tablet mit **Android 7 oder neuer**, WLAN und Ladekabel. Euer Samsung
   Galaxy Tab 2 P5100 mit Android 7.1.2 passt.
-- **Termux** vom offiziellen GitHub-Release. Für das P5100 (32-Bit-ARM) ist das die
-
+- **Termux** vom offiziellen Release des Termux-Projekts. Für das P5100
+  (32-Bit-ARM) ist das die Datei `termux-app_v0.118.3+github-debug_armeabi-v7a.apk`.
   Wichtig: **nicht** die Play-Store-Version nehmen.
-- Optional: **Termux:Boot** für den Autostart. Ebenfalls vom GitHub-Release:
+- Optional: **Termux:Boot** für den Autostart, ebenfalls vom offiziellen Release des
+  Termux-Projekts: die Datei `termux-boot-app_v0.8.1+github.debug.apk`.
 - **Git** und **Python 3.8 oder neuer** (werden in Termux per `pkg install`
   installiert). Weitere Pakete braucht Kleeblatt nicht.
 - Für die App-Installation auf Handys und Zugriff von unterwegs: ein kostenloses
@@ -83,8 +85,9 @@ HTTPS-Adresse darauf zu.
 
 ### Termux installieren
 
-1. Auf dem Tablet die
-   herunterladen. Der Link passt für das Samsung P5100 mit Android 7.1.2.
+1. Auf dem Tablet die Termux-APK für 32-Bit-ARM
+   (`termux-app_v0.118.3+github-debug_armeabi-v7a.apk`) aus dem offiziellen
+   Termux-Release herunterladen. Sie passt für das Samsung P5100 mit Android 7.1.2.
 2. Die APK antippen und die Installation bestätigen. Android fragt beim ersten Mal
    nach der Erlaubnis, Apps aus dieser Quelle zu installieren – hier zustimmen.
 3. War schon eine Termux-App aus einer anderen Quelle installiert, diese vorher
@@ -134,8 +137,8 @@ Im WLAN:           http://192.168.1.50:8080
 ### Im Browser öffnen
 
 1. Auf dem Tablet einen Browser öffnen und `http://127.0.0.1:8080` aufrufen.
-   Ist der eingebaute Browser zu alt, nehmt Firefox 143 aus dem
-
+   Ist der eingebaute Browser zu alt, nehmt Firefox 143 für Android (32-Bit-ARM) aus
+   dem Mozilla-Archiv (Ordner `fenix-143.0.4-android-armeabi-v7a`).
 2. Der Einrichtungsassistent führt durch die ersten Schritte: Familienname,
    Bundesland, Familienpasswort und die ersten Personen.
 3. Auf Handys und iPads im gleichen WLAN die WLAN-Adresse öffnen, z. B.
@@ -177,7 +180,7 @@ startet ihr danach mit `bash scripts/https.sh start` neu (siehe Abschnitt 9).
 
 ### Autostart nach dem Einschalten
 
-1. **Termux:Boot** aus derselben Quelle wie Termux installieren (GitHub-Link in
+1. **Termux:Boot** aus derselben Quelle wie Termux installieren (Datei-Hinweis in
    Abschnitt 1) und die App **einmal öffnen**.
 2. Im Projektordner ausführen:
 
@@ -399,7 +402,7 @@ installieren oder ebenfalls die HTTPS-Adresse verwenden.
 
 ### Schritt 5: Nach einem Neustart automatisch starten
 
-1. **Termux:Boot** aus derselben Quelle wie Termux installieren (GitHub-Link in
+1. **Termux:Boot** aus derselben Quelle wie Termux installieren (Datei-Hinweis in
    Abschnitt 1) und die App **einmal öffnen**.
 2. In Termux ausführen:
 
