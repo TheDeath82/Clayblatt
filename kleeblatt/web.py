@@ -17,7 +17,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import db, holidays, ical
+from . import backup, db, holidays, ical
 from .config import (
     APP_NAME,
     COLOR_LABELS,
@@ -39,6 +39,7 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MEMBER_PATH_RE = re.compile(r"^/api/members/(\d+)$")
 EVENT_PATH_RE = re.compile(r"^/api/events/(\d+)$")
 FEED_PATH_RE = re.compile(r"^/calendar/([A-Za-z0-9_-]+)\.ics$")
+BACKUP_PATH_RE = re.compile(r"^/api/backups/([A-Za-z0-9-]+\.db)$")
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -229,6 +230,18 @@ def _validate_color(value):
     return value
 
 
+def _find_member_by_name(conn, name, exclude_id=None):
+    """Sucht eine Person mit gleichem Namen (Groß-/Kleinschreibung egal)."""
+    target = name.casefold()
+    rows = conn.execute("SELECT id, name FROM members").fetchall()
+    for row in rows:
+        if exclude_id is not None and row["id"] == exclude_id:
+            continue
+        if row["name"].casefold() == target:
+            return row
+    return None
+
+
 def _next_color(conn, preferred=None, exclude_id=None):
     if preferred is not None:
         return _validate_color(preferred)
@@ -320,12 +333,19 @@ def _list_events(conn, start=None, end=None):
     if not rows:
         return []
     ids = [row["id"] for row in rows]
-    placeholders = ",".join("?" for _ in ids)
-    member_rows = conn.execute(
-        "SELECT event_id, member_id FROM event_members WHERE event_id IN ({}) "
-        "ORDER BY member_id ASC".format(placeholders),
-        ids,
-    ).fetchall()
+    # In Blöcken abfragen: SQLite begrenzt die Zahl der Platzhalter je Abfrage.
+    member_rows = []
+    chunk_size = 400
+    for offset in range(0, len(ids), chunk_size):
+        chunk = ids[offset:offset + chunk_size]
+        placeholders = ",".join("?" for _ in chunk)
+        member_rows.extend(
+            conn.execute(
+                "SELECT event_id, member_id FROM event_members WHERE event_id IN ({}) "
+                "ORDER BY member_id ASC".format(placeholders),
+                chunk,
+            ).fetchall()
+        )
     members_by_event = {}
     for link in member_rows:
         members_by_event.setdefault(link["event_id"], []).append(link["member_id"])
@@ -357,7 +377,10 @@ def _validate_event_payload(conn, data):
 
     start_date = _validate_date(data.get("startDate"), "Beginn-Datum")
     end_date = _validate_date(data.get("endDate"), "Ende-Datum")
-    all_day = bool(data.get("allDay"))
+    raw_all_day = data.get("allDay", False)
+    if not isinstance(raw_all_day, bool):
+        raise ApiError(400, "Die Angabe ganztägig ist ungültig.")
+    all_day = raw_all_day
 
     start_time = data.get("startTime")
     end_time = data.get("endTime")
@@ -571,6 +594,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _read_json(self):
+        content_type = (self.headers.get("Content-Type") or "").split(";")[0]
+        if content_type.strip().lower() != "application/json":
+            # Schützt vor Formular-Anfragen fremder Webseiten (CSRF).
+            raise ApiError(415, "Bitte die Anfrage als JSON senden.")
         length_header = self.headers.get("Content-Length")
         try:
             length = int(length_header) if length_header else 0
@@ -782,6 +809,80 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 raise ApiError(405, "Methode nicht erlaubt.")
 
+            if path == "/api/backups" and method == "GET":
+                self._require_auth(conn)
+                self._send_json(200, backup.backups_payload())
+                return
+
+            if path == "/api/backups/run" and method == "POST":
+                self._require_auth(conn)
+                self._read_json()
+                try:
+                    payload = backup.run_now()
+                except backup.BackupError as exc:
+                    raise ApiError(400, str(exc))
+                self._send_json(200, payload)
+                return
+
+            if path == "/api/backups/restore" and method == "POST":
+                self._require_auth(conn)
+                data = self._read_json()
+                name = data.get("name")
+                if not isinstance(name, str) or not name:
+                    raise ApiError(400, "Bitte eine Sicherung auswählen.")
+                if backup.resolve_backup(name) is None:
+                    raise ApiError(404, "Sicherung nicht gefunden.")
+                try:
+                    backup.restore_backup(name)
+                except backup.BackupError as exc:
+                    raise ApiError(400, str(exc))
+                fresh = db.connect()
+                try:
+                    # Alte Sitzungen aus der Sicherung gelten nicht weiter:
+                    # alle Geräte müssen sich neu anmelden, nur dieses Gerät
+                    # bekommt eine neue Sitzung.
+                    with fresh:
+                        fresh.execute("DELETE FROM sessions")
+                        raw_session = _create_session(fresh)
+                    payload = {
+                        "ok": True,
+                        "restored": name,
+                        "app": _app_payload(fresh),
+                    }
+                finally:
+                    fresh.close()
+                self._send_json(
+                    200,
+                    payload,
+                    extra={
+                        "Set-Cookie": self._cookie_header(
+                            raw_session, SESSION_DAYS * 86400
+                        )
+                    },
+                )
+                return
+
+            match = BACKUP_PATH_RE.match(path)
+            if match and method == "GET":
+                self._require_auth(conn)
+                file_path = backup.resolve_backup(match.group(1))
+                if file_path is None:
+                    raise ApiError(404, "Sicherung nicht gefunden.")
+                body = file_path.read_bytes()
+                self._start_response(
+                    200,
+                    "application/octet-stream",
+                    len(body),
+                    {
+                        "Cache-Control": "no-store",
+                        "Content-Disposition": 'attachment; filename="{}"'.format(
+                            file_path.name
+                        ),
+                    },
+                )
+                self.wfile.write(body)
+                return
+
             if path == "/api/holidays" and method == "GET":
                 self._require_auth(conn)
                 settings = db.get_settings(conn)
@@ -953,10 +1054,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(
                 400, "Höchstens {} Personen sind möglich.".format(MAX_MEMBERS)
             )
-        duplicate = conn.execute(
-            "SELECT id FROM members WHERE lower(name) = lower(?)", (name,)
-        ).fetchone()
-        if duplicate:
+        if _find_member_by_name(conn, name) is not None:
             raise ApiError(409, "Eine Person mit diesem Namen gibt es schon.")
         color = data.get("color")
         if color is not None:
@@ -976,11 +1074,7 @@ class Handler(BaseHTTPRequestHandler):
         if not row:
             raise ApiError(404, "Person nicht gefunden.")
         name = _clean_text(data.get("name", row["name"]), "Name", 40, required=True)
-        duplicate = conn.execute(
-            "SELECT id FROM members WHERE lower(name) = lower(?) AND id != ?",
-            (name, member_id),
-        ).fetchone()
-        if duplicate:
+        if _find_member_by_name(conn, name, exclude_id=member_id) is not None:
             raise ApiError(409, "Eine Person mit diesem Namen gibt es schon.")
         color = data.get("color", row["color"])
         color = _validate_color(color)
@@ -1085,18 +1179,24 @@ class Handler(BaseHTTPRequestHandler):
         else:
             relative = path.lstrip("/")
 
-        if ".." in relative.split("/") or relative.startswith("."):
+        if (
+            ".." in relative.split("/")
+            or relative.startswith(".")
+            or "\\" in relative
+            or "\x00" in relative
+        ):
             raise ApiError(404, "Nicht gefunden.")
         suffix = Path(relative).suffix.lower()
         if suffix not in STATIC_TYPES:
             raise ApiError(404, "Nicht gefunden.")
         static_root = STATIC_DIR.resolve()
-        file_path = (static_root / relative).resolve()
         try:
+            file_path = (static_root / relative).resolve()
             file_path.relative_to(static_root)
-        except ValueError:
+            exists = file_path.is_file()
+        except (ValueError, OSError):
             raise ApiError(404, "Nicht gefunden.")
-        if not file_path.is_file():
+        if not exists:
             raise ApiError(404, "Nicht gefunden.")
 
         body = file_path.read_bytes()
