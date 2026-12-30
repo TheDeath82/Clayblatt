@@ -7,7 +7,7 @@ import os
 import socket
 import sys
 
-from kleeblatt import backup, db, web
+from kleeblatt import backup, db, notify, web
 from kleeblatt.config import APP_NAME, VERSION
 
 
@@ -80,7 +80,7 @@ def main(argv=None):
 
     lan_ip = detect_lan_ip()
     print("")
-    print("  {} Familienkalender {}".format(APP_NAME, VERSION))
+    print("  {} Familienmanager {}".format(APP_NAME, VERSION))
     print("  ------------------------------------------")
     print("  Auf diesem Gerät:  http://127.0.0.1:{}".format(args.port))
     if lan_ip and lan_ip != "127.0.0.1":
@@ -92,11 +92,14 @@ def main(argv=None):
     sys.stdout.flush()
     scheduler = backup.BackupScheduler()
     scheduler.start()
+    reminders = notify.ReminderScheduler()
+    reminders.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nKleeblatt wird beendet. Bis bald!")
     finally:
+        reminders.stop()
         scheduler.stop()
         server.server_close()
     return 0

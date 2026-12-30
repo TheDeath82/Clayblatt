@@ -108,6 +108,15 @@ def _holiday_uid(state, holiday):
     return "ferien-{}@kleeblatt.local".format(digest)
 
 
+RECURRENCE_RULES = {
+    "daily": "FREQ=DAILY",
+    "weekly": "FREQ=WEEKLY",
+    "biweekly": "FREQ=WEEKLY;INTERVAL=2",
+    "monthly": "FREQ=MONTHLY",
+    "yearly": "FREQ=YEARLY",
+}
+
+
 def _event_lines(event, member_names, stamp):
     lines = ["BEGIN:VEVENT"]
     uid = "termin-{}@kleeblatt.local".format(event["id"])
@@ -140,6 +149,17 @@ def _event_lines(event, member_names, stamp):
         )
         lines.append("TRANSP:OPAQUE")
 
+    rule = RECURRENCE_RULES.get(event.get("recurrence") or "")
+    if rule:
+        until = event.get("recurrenceUntil")
+        if until:
+            until_date = _parse_date(until)
+            if event["allDay"]:
+                rule += ";UNTIL=" + _ics_date(until_date)
+            else:
+                rule += ";UNTIL=" + until_date.strftime("%Y%m%dT235959Z")
+        lines.append("RRULE:" + rule)
+
     lines.append("SUMMARY:" + escape_text(event["title"]))
     if event.get("location"):
         lines.append("LOCATION:" + escape_text(event["location"]))
@@ -156,6 +176,19 @@ def _event_lines(event, member_names, stamp):
         lines.append("DESCRIPTION:" + escape_text("\n\n".join(description_parts)))
     if names:
         lines.append("CATEGORIES:" + escape_text(",".join(names)))
+
+    reminder = event.get("reminderMinutes")
+    if reminder is not None:
+        try:
+            minutes = max(0, int(reminder))
+        except (TypeError, ValueError):
+            minutes = None
+        if minutes is not None:
+            lines.append("BEGIN:VALARM")
+            lines.append("ACTION:DISPLAY")
+            lines.append("DESCRIPTION:" + escape_text("Erinnerung: " + event["title"]))
+            lines.append("TRIGGER:PT0S" if minutes == 0 else "TRIGGER:-PT{}M".format(minutes))
+            lines.append("END:VALARM")
 
     lines.append("END:VEVENT")
     return lines

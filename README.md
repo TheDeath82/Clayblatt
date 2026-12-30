@@ -1,6 +1,10 @@
-# Kleeblatt – Familienkalender zum Selbsthosten
+# Kleeblatt – Familienmanager zum Selbsthosten
 
-Kleeblatt ist ein Familienkalender, der komplett auf eurem eigenen Gerät läuft – am
+**Mehr als ein Familienkalender: Alles, was eure Familie koordiniert – auf eurem eigenen Gerät.**
+Der rote Faden: ein Ort für Termine, Listen, Aufgaben und Betreuung, ohne Cloud-Konto
+und ohne fremde Daten.
+
+Kleeblatt läuft komplett auf eurem eigenen Gerät – am
 besten in **Termux auf einem Android-Tablet ab Android 7**. Euer Samsung Galaxy Tab 2
 P5100 mit Android 7.1.2 ist dafür gut geeignet. Das Tablet kann als
 Küchen-Wandkalender dienen, eure Handys und iPads greifen im WLAN oder über eine
@@ -9,21 +13,35 @@ HTTPS-Adresse darauf zu.
 - **Web-Oberfläche und installierbare Web-App (PWA):** Termine eintragen, ändern und
   löschen – auf dem Tablet, auf Android-Handys, iPhones und iPads. Für die
   App-Installation auf Handys und Zugriff von unterwegs gibt es einen fertigen,
-  kostenlosen HTTPS-Tunnel über zrok (Abschnitt 6).
+  kostenlosen HTTPS-Tunnel über zrok (Abschnitt 7).
 - **Feiertage und Schulferien für alle 16 Bundesländer:** werden pro Jahr automatisch
   geladen, zwischengespeichert und im Monatskalender farbig angezeigt.
 - **Kalender-Abos (iCal):** euren Familienkalender zusätzlich in Apple Kalender,
   Google Kalender & Co. abonnieren – wahlweise mit oder ohne Ferien und Feiertage.
+- **Termine mit Wiederholung und Erinnerung:** täglich, wöchentlich, alle 2 Wochen,
+  monatlich oder jährlich (mit optionalem Serienende); Erinnerungen per ntfy.
+- **Einkauf:** mehrere Listen, Lieblingsmärkte mit Sortierung nach Markt, Menge,
+  Notiz, Dringend-Markierung, Preisnotiz pro Artikel, wiederkehrende Artikel,
+  „Zuletzt gekauft“-Vorschläge, Barcode-Suche über Open Food Facts und Offline-Abhaken.
+- **Aufgaben & Müllabfuhr:** Aufgaben und Abholtage mit Person, Fälligkeit,
+  Wiederholung und Erinnerung; Wochenstatistik „Diese Woche erledigt“.
+- **Küche:** Wochenplan, Rezepte mit Link (z. B. chefkoch.de oder
+  monsieur-cuisine.com) und Zutatenliste, Zutaten mit einem Klick auf die
+  Einkaufsliste, Vorrat mit Haltbarkeit und Hinweis auf bald Ablaufendes.
+- **Familie:** Kontakte mit Notfall-Markierung und Anruf-/E-Mail-Link, Abholplan
+  nach Wochentagen und Erinnerungen per ntfy (auch selbst gehostet).
 - **Automatische Datensicherung:** jeden Tag eine Sicherung auf dem Tablet, 7 Tages-
   und 4 Wochenstände, zusätzlich eine Kopie im gemeinsamen Speicher; Herunterladen
   und Wiederherstellen direkt in den Einstellungen.
 - **Wandmodus für die Küchenwand:** große Uhr, „Heute“ und „Morgen“ auf einen Blick,
-  nachts gedimmt, Wechsel auf den neuen Tag um Mitternacht.
+  darunter Aufgaben & Müll, Einkauf und Abholung von heute; nachts gedimmt, Wechsel
+  auf den neuen Tag um Mitternacht.
 - **Drei Farbschemata und eigene Farbe:** Hellblau (Standard), Salmon und Rose
   sowie eine eigene Hauptfarbe – pro Gerät in den Einstellungen wählbar, auch im
   Wandmodus.
-- **Offline lesen:** die zuletzt geladenen Monate bleiben ohne Verbindung sichtbar
-  (nur lesen); sobald die Verbindung zurück ist, aktualisiert sich die App.
+- **Offline lesen:** die zuletzt geladenen Monate und Familienbereiche bleiben ohne
+  Verbindung sichtbar; auf der Einkaufsliste lässt sich sogar offline abhaken,
+  die Änderung wird später automatisch übertragen.
 - **Komfort beim Eintragen:** Hinweis bei zeitlichen Überschneidungen, Vorschläge für
   zuletzt genutzte Uhrzeiten und Personen, „Kopieren“ für wiederkehrende Abläufe.
 - **Eigene Daten:** SQLite-Datei auf eurem Gerät, Familienpasswort statt Cloud-Konto,
@@ -76,7 +94,7 @@ HTTPS-Adresse darauf zu.
 - **Git** und **Python 3.8 oder neuer** (werden in Termux per `pkg install`
   installiert). Weitere Pakete braucht Kleeblatt nicht.
 - Für die App-Installation auf Handys und Zugriff von unterwegs: ein kostenloses
-  zrok-Konto (Abschnitt 6). Das Paket `zrok2` installiert das Einrichtungsskript
+  zrok-Konto (Abschnitt 7). Das Paket `zrok2` installiert das Einrichtungsskript
   in Termux automatisch mit.
 
 > Immer alle Termux-Apps aus derselben Quelle installieren (GitHub **oder** F-Droid).
@@ -146,7 +164,7 @@ Im WLAN:           http://192.168.1.50:8080
    Bundesland, Familienpasswort und die ersten Personen.
 3. Auf Handys und iPads im gleichen WLAN die WLAN-Adresse öffnen, z. B.
    `http://192.168.1.50:8080`. Für die App-Installation auf Handys und Zugriff
-   von unterwegs richtet ihr zusätzlich HTTPS ein (Abschnitt 6).
+   von unterwegs richtet ihr zusätzlich HTTPS ein (Abschnitt 7).
 
 **Wichtig:** Das Termux-Fenster muss geöffnet bleiben und der Server laufen. Der
 Bildschirm darf dabei ausgeschaltet sein, wenn Android die App nicht beendet
@@ -165,7 +183,7 @@ python server.py
 
 Eure Termine und Einstellungen liegen in `data/`. Dieser Ordner ist aus dem Git
 ausgeschlossen und bleibt beim Aktualisieren erhalten. Bei eingerichtetem HTTPS
-startet ihr danach mit `bash scripts/https.sh start` neu (siehe Abschnitt 9).
+startet ihr danach mit `bash scripts/https.sh start` neu (siehe Abschnitt 10).
 
 ---
 
@@ -203,7 +221,8 @@ startet ihr danach mit `bash scripts/https.sh start` neu (siehe Abschnitt 9).
 
 Oben rechts auf das **Bildschirm-Symbol** (neben dem Vollbild-Symbol) tippen.
 Kleeblatt zeigt dann eine ruhige Übersicht mit großer Uhr, Datum sowie „Heute“
-und „Morgen“ – gut lesbar aus der Entfernung.
+und „Morgen“ – gut lesbar aus der Entfernung. Darunter stehen drei Spalten mit
+**Aufgaben & Müll**, **Einkauf** und **Abholung** für heute (sofern vorhanden).
 
 - **Mitternacht:** Der Wandmodus springt von selbst auf den neuen Tag. Auch im
   normalen Kalender wechselt die Ansicht nach Mitternacht auf „Heute“, wenn dort
@@ -250,6 +269,13 @@ Kalender** bei den Abo-Links (dort ggf. `127.0.0.1` durch die WLAN-Adresse erset
   neuen Termin.
 - **Termin bearbeiten oder löschen:** auf den Termin tippen. Im Dialog ändern und
   speichern oder unten links löschen.
+- **Wiederholung und Erinnerung:** Im Termin-Dialog lässt sich eine Wiederholung
+  wählen (täglich, wöchentlich, alle 2 Wochen, monatlich, jährlich) – optional mit
+  Serienende. Wiederkehrende Termine erscheinen an jedem passenden Tag; bearbeitet
+  oder gelöscht wird die ganze Serie. Für Erinnerungen wählt ihr „Am Vortag um
+  18:00“, „Am Vortag um 09:00“ oder „Keine“ (Einrichtung unter Familie →
+  Erinnerungen). Der iCal-Export enthält Wiederholung und Erinnerung (RRULE und
+  VALARM), sodass auch abonnierende Kalender-Apps daran erinnern.
 - **Personen:** Jede Person hat eine Farbe. Termine werden in der Farbe der ersten
   zugeordneten Person eingefärbt. Personen lassen sich unter **Einstellungen →
   Personen** hinzufügen, umbenennen, umfärben und entfernen. Beim Entfernen bleiben
@@ -269,7 +295,91 @@ Kalender** bei den Abo-Links (dort ggf. `127.0.0.1` durch die WLAN-Adresse erset
 
 ---
 
-## 5. Feiertage und Schulferien
+## 5. Familienbereiche: Heute, Einkauf, Aufgaben, Küche und Familie
+
+Unter dem Kalender liegen in der Navigation die weiteren Bereiche. Jeder Bereich
+lädt nur, wenn er geöffnet wird; die zuletzt geladenen Daten werden auf dem Gerät
+gespeichert, damit sie ohne Verbindung sichtbar bleiben.
+
+### Heute
+
+Die Startübersicht des Tages: Termine, offene Aufgaben, Müllabfuhr, Einkauf,
+Abholung und Vorrat, der bald abläuft. Über die Kacheln springt ihr direkt in den
+passenden Bereich oder legt einen neuen Termin an.
+
+### Einkauf
+
+- **Listen:** beliebig viele Listen (z. B. „Einkauf“, „Drogerie“, „Baumarkt“), jede
+  mit eigenem Standard-Markt. Die letzte Liste bleibt geschützt.
+- **Artikel:** Name, Menge, Notiz, „Dringend“, Markt, **Preisnotiz** (z. B.
+  „1,29 €“) und optionale **Wiederholung** (alle 7, 14 oder 30 Tage).
+- **Lieblingsmärkte:** unter **Märkte** anlegen und entfernen. Die Reihenfolge dort
+  ist die Sortierung der Einkaufsliste („Ohne Markt“ steht am Ende) – so läuft man
+  den Markt in einer Runde ab.
+- **Zuletzt gekauft:** Kleeblatt merkt sich Name, Markt und Preisnotiz der zuletzt
+  eingetragenen Artikel und bietet sie als Vorschläge an.
+- **Abhaken:** erledigte Artikel wandern nach „Erledigt“. „Erledigte löschen“ räumt
+  sie weg; wiederkehrende Artikel bleiben dabei stehen und tauchen nach Ablauf
+  ihres Intervalls automatisch wieder auf.
+- **Offline abhaken:** Ohne Verbindung zeigt Kleeblatt den gespeicherten Stand.
+  Abhaken funktioniert trotzdem und wird übertragen, sobald die Verbindung zurück
+  ist (der Hinweis oben zeigt, wie viele Änderungen warten).
+- **Barcode:** „Barcode“ öffnet die Kamera (auf Android/Chrome mit Barcode-Erkennung)
+  oder ein Feld zum Eintippen. Die Nummer wird bei **Open Food Facts** nachgeschlagen
+  (kostenlos, ohne Konto; nur mit Internet). Name, Marke, Nutri-Score, Allergene und
+  Zutaten erscheinen, wenn die Daten dort gepflegt sind; das Ergebnis kommt direkt
+  auf die Einkaufsliste oder in den Vorrat. Nichts wird an OFF gesendet außer der
+  Barcode-Nummer; Ergebnisse werden 14 Tage lokal zwischengespeichert.
+
+### Aufgaben & Müllabfuhr
+
+- **Aufgaben** mit Person, Fälligkeit, Notiz, Wiederholung (täglich, wöchentlich,
+  alle 2 oder 4 Wochen, monatlich, jährlich) und optionaler Erinnerung
+  (Uhrzeit, wahlweise „am Vortag“).
+- **Müllabfuhr** ist eine eigene Art mit denselben Feldern – z. B. Restmüll alle 2
+  Wochen mit Erinnerung am Vortag um 18:00.
+- **Abhaken:** Einmalige Aufgaben wandern nach „Erledigt“. Wiederkehrende Aufgaben
+  bleiben offen und springen auf das nächste Fälligkeitsdatum. „Diese Woche
+  erledigt“ zählt die erledigten Aufgaben je Person.
+
+### Küche
+
+- **Wochenplan:** Montag bis Sonntag mit Mittag, Abend oder Snack – als Rezept
+  oder als Freitext (z. B. „Reste“). **Woche einkaufen** setzt alle Zutaten der in
+  dieser Woche geplanten Rezepte auf eine Einkaufsliste.
+- **Rezepte:** Links von [chefkoch.de](https://www.chefkoch.de/) oder
+  [monsieur-cuisine.com](https://www.monsieur-cuisine.com/de/rezepte) eintragen und
+  die Zutatenzeilen einfach hineinkopieren. Menge und Einheit am Zeilenanfang
+  (z. B. „500 g Mehl“, „2 Eier“) werden erkannt. Die Originalseite wird nur als
+  Link geöffnet – Kleeblatt liest keine fremden Seiten aus und braucht dort kein
+  Konto. **Zutaten auf die Liste** übernimmt die Zutaten; gleiche Artikel mit
+  gleicher Einheit werden zusammengezählt.
+- **Vorrat:** Schrank, Kühlschrank, Gefrierschrank oder Obst & Gemüse mit Menge,
+  Haltbarkeit und Notiz. Was in den nächsten 7 Tagen abläuft, steht oben und
+  erscheint auch bei „Heute“. Erledigte Einkäufe lassen sich mit einem Klick in den
+  Vorrat übernehmen, Vorratseinträge wieder auf die Einkaufsliste setzen.
+
+### Familie
+
+- **Kontakte:** Name, Rolle, Telefon, E-Mail, Notiz und Markierung als
+  **Notfallkontakt**. Telefonnummern und E-Mail-Adressen öffnen direkt die
+  Telefon- bzw. Mail-App.
+- **Abholplan:** pro Wochentag Uhrzeit, Kind, abholende Person und Notiz. Die
+  heutige Abholung erscheint bei „Heute“ und im Wandmodus.
+- **Erinnerungen per ntfy:** Server (Standard `https://ntfy.sh`), Thema und optional
+  ein Zugangs-Token eintragen. Die kostenlose ntfy-App auf den Handys abonniert
+  dasselbe Thema; **Test senden** prüft die Einrichtung. Das Tablet schickt die
+  Erinnerungen, solange es läuft und Internet hat (auch an einen selbst gehosteten
+  ntfy-Server). Themen bei ntfy.sh sind nicht geheim – am besten ein schwer zu
+  erratendes Thema wählen.
+
+**Nicht enthalten:** Dokumente und Notfallmappe (Schulbriefe, Impfpass,
+Versicherungen) sowie eine eigene Schule/Kita-Planung wurden bewusst nicht
+eingebaut.
+
+---
+
+## 6. Feiertage und Schulferien
 
 Kleeblatt lädt gesetzliche Feiertage und offizielle Schulferien für das in den
 Einstellungen gewählte Bundesland automatisch aus der
@@ -293,7 +403,7 @@ ein Hinweis mit „Erneut versuchen“.
 
 ---
 
-## 6. HTTPS für Handys und iPhones – ohne Netzwerk-Wissen
+## 7. HTTPS für Handys und iPhones – ohne Netzwerk-Wissen
 
 Damit die Familie Kleeblatt auf Android-Handys und iPhones als App installieren
 kann, braucht die Seite eine **HTTPS-Adresse** – das ist das kleine Schloss in der
@@ -464,7 +574,7 @@ bash scripts/https.sh start    # Beides wieder starten
 
 ---
 
-## 7. Handys, Tablets und die „App“
+## 8. Handys, Tablets und die „App“
 
 Es gibt eine gemeinsame Oberfläche für alles:
 
@@ -475,18 +585,21 @@ Es gibt eine gemeinsame Oberfläche für alles:
 
 **Android (Chrome):** Menü `⋮` → **App installieren** (oder „Zum Startbildschirm
 hinzufügen“). Auf dem Tablet mit `http://127.0.0.1:8080` funktioniert das direkt;
-auf Handys braucht ihr dafür die HTTPS-Adresse aus Abschnitt 6.
+auf Handys braucht ihr dafür die HTTPS-Adresse aus Abschnitt 7.
 **iPhone/iPad (Safari):** Teilen-Symbol → **Zum Home-Bildschirm** → „Öffnen als
 Web-App“ (bei iOS 26 standardmäßig an).
 
 ### Ohne Verbindung (Offline)
 
-Kleeblatt merkt sich auf jedem Gerät die zuletzt geladenen Monate (bis zu 8) und
-die nächsten Termine. Ist das Tablet oder Handy gerade nicht erreichbar (kein
+Kleeblatt merkt sich auf jedem Gerät die zuletzt geladenen Monate (bis zu 8), die
+nächsten Termine und die zuletzt geöffneten Familienbereiche (Heute, Einkauf,
+Aufgaben, Küche, Familie). Ist das Tablet oder Handy gerade nicht erreichbar (kein
 WLAN, Flugmodus, Tunnel weg), zeigt die App den gespeicherten Stand mit dem
-Hinweis „Offline“: Monate durchblättern und Termine ansehen funktioniert weiter.
-Eintragen, Ändern, Löschen und Einstellungen sind erst wieder mit Verbindung
-möglich. Sobald die Verbindung zurück ist, aktualisiert sich die Anzeige von
+Hinweis „Offline“: Monate durchblättern, Termine und Listen ansehen funktioniert
+weiter. Auf der Einkaufsliste lassen sich Artikel sogar offline abhaken; die
+Änderungen warten auf dem Gerät und werden übertragen, sobald die Verbindung
+zurück ist. Anderes Eintragen und Ändern sowie die Einstellungen brauchen eine
+Verbindung. Sobald die Verbindung zurück ist, aktualisiert sich die Anzeige von
 selbst. Beim Abmelden oder wenn die Anmeldung abläuft, wird die Offline-Kopie auf
 dem Gerät gelöscht. Die Offline-Daten liegen nur im Browser des jeweiligen Geräts.
 
@@ -497,7 +610,7 @@ dem Gerät gelöscht. Die Offline-Daten liegen nur im Browser des jeweiligen Ger
   Richtungen. Die echte App-Installation auf Android-Handys und iPhones braucht
   aber HTTPS (Ausnahme: das Tablet selbst mit `127.0.0.1`). Außerdem ist Kleeblatt
   so nur zu Hause erreichbar.
-- **Über eure HTTPS-Adresse** (Abschnitt 6): Damit klappt die App-Installation auf
+- **Über eure HTTPS-Adresse** (Abschnitt 7): Damit klappt die App-Installation auf
   Android-Handys und iPhones, und Kleeblatt ist überall erreichbar, solange das
   Tablet an und online ist. Auch die iCal-Abos für Google Kalender funktionieren
   dann.
@@ -521,7 +634,7 @@ Eintragen nutzt ihr die Kleeblatt-App/Webseite; Änderungen erscheinen dann im A
 
 ---
 
-## 8. Kalender-Abos in Apple Kalender, Google Kalender & Co.
+## 9. Kalender-Abos in Apple Kalender, Google Kalender & Co.
 
 Unter **Einstellungen → App & Kalender** findet ihr zwei Links:
 
@@ -534,7 +647,7 @@ Der Token ist lang und zufällig; wer den Link hat, kann den Kalender lesen. Üb
 eingerichtet werden).
 
 Am einfachsten öffnet ihr **Einstellungen → App & Kalender** über eure
-HTTPS-Adresse aus Abschnitt 6. Dann enthalten die Kopier-Links bereits die
+HTTPS-Adresse aus Abschnitt 7. Dann enthalten die Kopier-Links bereits die
 öffentliche HTTPS-Adresse, die auch Google Kalender erreicht.
 
 - **Apple Kalender (iPhone/iPad):** Einstellungen → Kalender → Kalender-Accounts →
@@ -544,7 +657,7 @@ HTTPS-Adresse aus Abschnitt 6. Dann enthalten die Kopier-Links bereits die
 - **Google Kalender:** „Weitere Kalender“ → „Per URL“ funktioniert nur, wenn die
   URL aus dem **Internet** erreichbar ist, weil Google die Datei von seinen eigenen
   Servern abruft. Eine reine `192.168.x.x`-Adresse im Heim-WLAN kann Google nicht
-  laden. Mit dem HTTPS-Zugang aus Abschnitt 6 klappt es: Öffnet die Einstellungen
+  laden. Mit dem HTTPS-Zugang aus Abschnitt 7 klappt es: Öffnet die Einstellungen
   über die HTTPS-Adresse und kopiert dort den Link mit `https://…shares.zrok.io`.
   Alternativ nutzt ihr eine Kalender-App, die Abos direkt vom Gerät lädt.
 - **Andere Kalender-Apps:** Nach „iCal-Abo“, „Kalender per URL“ oder „Internet-Kalender“
@@ -556,9 +669,11 @@ alle paar Stunden); die Datei bittet um Aktualisierung im 6-Stunden-Takt.
 
 ---
 
-## 9. Datensicherung, Passwort vergessen, Update
+## 10. Datensicherung, Passwort vergessen, Update
 
-Alle Daten liegen in `data/familycal.db` (SQLite) im Projektordner.
+Alle Daten liegen in `data/familycal.db` (SQLite) im Projektordner – Termine,
+Einkaufslisten, Märkte, Aufgaben, Müllabfuhr, Rezepte, Wochenplan, Vorrat, Kontakte,
+Abholplan und Einstellungen. Eine Sicherung umfasst deshalb immer alles.
 
 ### Automatische Datensicherung
 
@@ -645,7 +760,7 @@ Port wird dann in `.https.conf` gespeichert.
 
 ---
 
-## 10. Fehlersuche
+## 11. Fehlersuche
 
 | Problem | Lösung |
 | --- | --- |
@@ -656,18 +771,18 @@ Port wird dann in `.https.conf` gespeichert.
 | Handy erreicht den Kalender nicht | Gleiches WLAN? Router-Einstellung „AP-Isolation“/„Gastnetz“ trennt Geräte? IP des Tablets geändert? In Termux die angezeigte WLAN-Adresse prüfen. |
 | Kleeblatt startet nach Neustart nicht | Termux:Boot installiert und einmal geöffnet? `sh scripts/termux-boot.sh` ausgeführt? Akku-Optimierung für Termux und Termux:Boot aus? Protokoll `~/kleeblatt.log` ansehen. |
 | Keine Feiertage/Ferien | Beim ersten Laden braucht das Tablet Internet. Hinweis über dem Kalender → „Erneut versuchen“. Bundesland in den Einstellungen prüfen. |
-| App-Installation auf dem Handy wird nicht angeboten | HTTPS nötig (Abschnitt 6). Android: Chrome und die `https://…shares.zrok.io`-Adresse verwenden. iPhone/iPad: Safari verwenden. Auf dem Tablet funktioniert `http://127.0.0.1:8080` direkt. |
+| App-Installation auf dem Handy wird nicht angeboten | HTTPS nötig (Abschnitt 7). Android: Chrome und die `https://…shares.zrok.io`-Adresse verwenden. iPhone/iPad: Safari verwenden. Auf dem Tablet funktioniert `http://127.0.0.1:8080` direkt. |
 | `zrok2: command not found` | In Termux `pkg update && pkg install -y zrok2` ausführen und `bash scripts/https.sh setup` erneut starten. |
 | `https.sh setup` meldet „Name konnte nicht reserviert werden“ | Der Name ist vielleicht weltweit schon vergeben oder das Tablet hat gerade keine Internetverbindung. Internet prüfen, Skript erneut starten und Enter für einen neuen Vorschlag drücken oder einen anderen Namen eingeben. |
 | Beim Öffnen erscheint eine englische zrok-Seite | Auf **Visit Share** tippen. Das ist der Missbrauchsschutz von zrok. Falls die Seite wieder erscheint, einfach erneut tippen. |
 | HTTPS-Adresse ist nicht erreichbar | `bash scripts/https.sh status` prüfen. Ist das Tablet an und mit dem Internet verbunden? Läuft der Tunnel nicht: `bash scripts/https.sh start` ausführen. Protokolle: `data/kleeblatt-server.log` und `data/kleeblatt-tunnel.log`. |
 | Nach Neustart ist die HTTPS-Adresse weg, im WLAN geht es | `sh scripts/termux-boot.sh` erneut ausführen, damit der Autostart auch den Tunnel startet. Akku-Optimierung für Termux und Termux:Boot ausschalten. |
-| Kalender-Abo in Google Kalender bleibt leer | Die Abo-URL muss aus dem Internet erreichbar sein. Einstellungen über die HTTPS-Adresse öffnen und den dort angezeigten Link kopieren (Abschnitt 8). |
+| Kalender-Abo in Google Kalender bleibt leer | Die Abo-URL muss aus dem Internet erreichbar sein. Einstellungen über die HTTPS-Adresse öffnen und den dort angezeigten Link kopieren (Abschnitt 9). |
 | Datumsfeld zeigt `MM/TT/JJJJ` | Das richtet sich nach der Sprache des Browsers/Geräts; bei deutscher Gerätesprache erscheint `TT.MM.JJJJ`. Die gespeicherten Daten sind davon unabhängig. |
 
 ---
 
-## 11. Entwicklung und Tests
+## 12. Entwicklung und Tests
 
 Quellcode: [github.com/TheDeath82/Clayblatt](https://github.com/TheDeath82/Clayblatt)
 
@@ -688,14 +803,19 @@ Aufbau:
 server.py                 Start, Port/Host, --reset-password
 kleeblatt/
   config.py               Bundesländer, Farben, Grenzwerte
-  db.py                   SQLite-Schema und Verbindungen
+  db.py                   SQLite-Schema, Migrationen und Verbindungen
+  errors.py               Einheitlicher API-Fehler
   security.py             PBKDF2-Passwort-Hashing
   holidays.py             OpenHolidays-Abruf, Cache, Ausfallsicherheit
   backup.py               Automatische Sicherungen, Aufbewahrung, Wiederherstellen
-  ical.py                 iCalendar-Export (RFC 5545)
+  ical.py                 iCalendar-Export (RFC 5545) mit RRULE und Erinnerung
+  recurrence.py           Wiederholungen für Termine und Aufgaben
+  family.py               Einkauf, Aufgaben, Küche, Vorrat, Kontakte, Abholplan
+  notify.py               ntfy-Erinnerungen und Hintergrund-Prüfung
   web.py                  HTTP-Server, JSON-API, iCal-Feed, statische Dateien
 static/
   index.html, theme.js, styles.css, themes.css, app.js   Oberfläche (ohne Framework/Build)
+  hub.css, hub.js         Bereiche Heute, Einkauf, Aufgaben, Küche, Familie
   sw.js, manifest.webmanifest      PWA-Hülle und App-Manifest
   icons/                           App-Icons
 scripts/
@@ -705,7 +825,7 @@ scripts/
 tests/
   test_kleeblatt.py       Unit- und API-Tests
 data/                     (wird zur Laufzeit angelegt; nicht im Git)
-  familycal.db            Termine, Personen, Einstellungen
+  familycal.db            Alle Daten (Kalender, Einkauf, Aufgaben, Küche, Kontakte …)
   backups/                Automatische Sicherungen (daily-, weekly-, pre-restore-)
 ```
 
@@ -723,9 +843,24 @@ brauchen das Session-Cookie):
 | `PUT` | `/api/password` | Familienpasswort ändern |
 | `GET/POST` | `/api/members` | Personen lesen/anklegen |
 | `PUT/DELETE` | `/api/members/<id>` | Person ändern/entfernen |
-| `GET/POST` | `/api/events?start=YYYY-MM-DD&end=YYYY-MM-DD` | Termine lesen/anklegen |
+| `GET/POST` | `/api/events?start=YYYY-MM-DD&end=YYYY-MM-DD` | Termine lesen/anklegen (mit Wiederholung/Erinnerung) |
 | `PUT/DELETE` | `/api/events/<id>` | Termin ändern/löschen |
 | `GET` | `/api/holidays?year=2026[&state=BY]` | Feiertage und Schulferien |
+| `GET` | `/api/today?date=YYYY-MM-DD` | Heute-Übersicht |
+| `GET` | `/api/shopping` | Listen, Märkte, Artikel, Zuletzt gekauft |
+| `POST/PUT/DELETE` | `/api/shopping/lists[/<id>]` | Einkaufslisten |
+| `POST/PUT/DELETE` | `/api/shopping/items[/<id>]` | Artikel (Abhaken, Preisnotiz, Markt, Wiederholung) |
+| `POST` | `/api/shopping/clear-checked` | Erledigte löschen (wiederkehrende bleiben) |
+| `POST/PUT/DELETE` | `/api/stores[/<id>]` | Lieblingsmärkte |
+| `GET/POST/PUT/DELETE` | `/api/tasks[/<id>]`, `/api/tasks/<id>/toggle` | Aufgaben und Müllabfuhr |
+| `GET` | `/api/kitchen?start=…&end=…` | Rezepte, Wochenplan, Listen |
+| `POST/PUT/DELETE` | `/api/recipes[/<id>]`, `/api/recipes/<id>/to-shopping` | Rezepte und Zutaten auf die Liste |
+| `POST/PUT/DELETE` | `/api/plan[/<id>]`, `/api/plan/week-to-shopping` | Wochenplan |
+| `GET/POST/PUT/DELETE` | `/api/pantry[/<id>]` | Vorrat |
+| `GET` | `/api/family` | Kontakte und Abholplan |
+| `POST/PUT/DELETE` | `/api/contacts[/<id>]`, `/api/pickups[/<id>]` | Kontakte und Abholungen |
+| `GET/PUT` | `/api/reminders`, `POST /api/reminders/test` | ntfy-Einstellungen und Testnachricht |
+| `GET` | `/api/off/product/<barcode>` | Produktdaten von Open Food Facts (Barcode) |
 | `POST` | `/api/calendar-token/regenerate` | Abo-Token erneuern |
 | `GET` | `/api/backups` | Sicherungen auflisten |
 | `POST` | `/api/backups/run` | Sicherung sofort anlegen |
@@ -744,6 +879,9 @@ Für Betrieb außerhalb des Heim-WLANs immer HTTPS über einen Reverse Proxy/Tun
 verwenden. Der mitgelieferte zrok-Tunnel setzt das Session-Cookie `Secure`; der
 zrok-Token wird nicht im Projekt gespeichert.
 
-**Datenquelle:** Feiertage und Schulferien von [OpenHolidays API](https://openholidaysapi.org)
-(ODbL). Kleeblatt speichert die Ergebnisse lokal und funktioniert mit dem letzten
-Cache-Stand auch ohne Internet weiter.
+**Datenquellen:** Feiertage und Schulferien von [OpenHolidays API](https://openholidaysapi.org)
+(ODbL). Produktdaten auf Wunsch (Barcode) von [Open Food Facts](https://world.openfoodfacts.org)
+(ODbL), zwischengespeichert für 14 Tage. Erinnerungen gehen – nur wenn ihr ntfy
+unter Familie → Erinnerungen einrichtet – an den dort eingetragenen ntfy-Server
+(Standard `ntfy.sh` oder selbst gehostet). Kleeblatt speichert die Ergebnisse lokal
+und funktioniert mit dem letzten Cache-Stand auch ohne Internet weiter.

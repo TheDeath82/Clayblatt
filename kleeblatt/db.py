@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS events (
     start_time TEXT,
     end_date TEXT NOT NULL,
     end_time TEXT,
+    reminder_minutes INTEGER,
+    recurrence TEXT NOT NULL DEFAULT '',
+    recurrence_until TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -56,7 +59,160 @@ CREATE TABLE IF NOT EXISTS holiday_cache (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_dates ON events(start_date, end_date);
+
+-- Einkauf: Märkte, Listen, Artikel, gemerkte Preise
+CREATE TABLE IF NOT EXISTS stores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shopping_lists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    store_id INTEGER REFERENCES stores(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shopping_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    list_id INTEGER NOT NULL REFERENCES shopping_lists(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    quantity TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    urgent INTEGER NOT NULL DEFAULT 0,
+    checked INTEGER NOT NULL DEFAULT 0,
+    checked_at TEXT,
+    store_id INTEGER REFERENCES stores(id) ON DELETE SET NULL,
+    price_note TEXT NOT NULL DEFAULT '',
+    repeat_days INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shopping_items_list ON shopping_items(list_id);
+
+CREATE TABLE IF NOT EXISTS product_memory (
+    name_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    store_id INTEGER,
+    price_note TEXT NOT NULL DEFAULT '',
+    last_used_at TEXT NOT NULL
+);
+
+-- Aufgaben, Müllabfuhr und Erledigt-Protokoll
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+    due_date TEXT,
+    repeat_unit TEXT NOT NULL DEFAULT '',
+    repeat_every INTEGER NOT NULL DEFAULT 1,
+    reminder_time TEXT,
+    remind_day_before INTEGER NOT NULL DEFAULT 0,
+    category TEXT NOT NULL DEFAULT 'task',
+    done INTEGER NOT NULL DEFAULT 0,
+    done_at TEXT,
+    last_done_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
+
+CREATE TABLE IF NOT EXISTS task_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER,
+    title TEXT NOT NULL,
+    member_id INTEGER,
+    done_at TEXT NOT NULL
+);
+
+-- Küche: Rezepte, Wochenplan, Vorrat
+CREATE TABLE IF NOT EXISTS recipes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL DEFAULT '',
+    servings TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS recipe_ingredients (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    quantity TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS meal_plan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,
+    slot TEXT NOT NULL DEFAULT 'Abend',
+    recipe_id INTEGER REFERENCES recipes(id) ON DELETE SET NULL,
+    title TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_meal_plan_date ON meal_plan(date);
+
+CREATE TABLE IF NOT EXISTS pantry_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    quantity TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT 'Vorratsschrank',
+    expires_on TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- Kontakte und Abholplan
+CREATE TABLE IF NOT EXISTS contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    emergency INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pickups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    weekday INTEGER NOT NULL,
+    time TEXT,
+    child TEXT NOT NULL DEFAULT '',
+    person TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+-- Erinnerungen (ntfy) und Open-Food-Facts-Zwischenspeicher
+CREATE TABLE IF NOT EXISTS reminder_log (
+    key TEXT PRIMARY KEY,
+    sent_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS off_cache (
+    barcode TEXT PRIMARY KEY,
+    fetched_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
 """
+
+# Spalten, die ältere Datenbanken noch nicht haben.
+EVENT_MIGRATIONS = [
+    ("reminder_minutes", "INTEGER"),
+    ("recurrence", "TEXT NOT NULL DEFAULT ''"),
+    ("recurrence_until", "TEXT"),
+]
 
 
 def connect():
@@ -68,11 +224,19 @@ def connect():
     return conn
 
 
+def _migrate(conn):
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
+    for name, declaration in EVENT_MIGRATIONS:
+        if name not in columns:
+            conn.execute("ALTER TABLE events ADD COLUMN {} {}".format(name, declaration))
+
+
 def init_db():
     conn = connect()
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
     finally:
         conn.close()

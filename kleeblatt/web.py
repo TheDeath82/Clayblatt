@@ -17,7 +17,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import backup, db, holidays, ical
+from . import backup, db, family, holidays, ical, recurrence
 from .config import (
     APP_NAME,
     COLOR_LABELS,
@@ -26,6 +26,7 @@ from .config import (
     STATES,
     VERSION,
 )
+from .errors import ApiError
 from .security import hash_password, validate_new_password, verify_password
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -70,16 +71,9 @@ CSP = (
 SECURITY_HEADERS = [
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "same-origin"),
-    ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+    ("Permissions-Policy", "camera=(self), microphone=(), geolocation=()"),
     ("Content-Security-Policy", CSP),
 ]
-
-
-class ApiError(Exception):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
-        self.message = message
 
 
 def _now_utc():
@@ -299,6 +293,9 @@ def _serialize_event(conn, row):
         "startTime": row["start_time"],
         "endDate": row["end_date"],
         "endTime": row["end_time"],
+        "reminderMinutes": row["reminder_minutes"],
+        "recurrence": row["recurrence"] or "",
+        "recurrenceUntil": row["recurrence_until"],
         "memberIds": [r["member_id"] for r in ids],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -312,61 +309,86 @@ def _get_event(conn, event_id):
     return _serialize_event(conn, row)
 
 
+def _event_base(row):
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "description": row["description"] or "",
+        "location": row["location"] or "",
+        "allDay": bool(row["all_day"]),
+        "startDate": row["start_date"],
+        "startTime": row["start_time"],
+        "endDate": row["end_date"],
+        "endTime": row["end_time"],
+        "reminderMinutes": row["reminder_minutes"],
+        "recurrence": row["recurrence"] or "",
+        "recurrenceUntil": row["recurrence_until"],
+        "memberIds": [],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def _event_sort_key(event):
+    return (
+        event["startDate"],
+        0 if event["allDay"] else 1,
+        event["startTime"] or "",
+        event["title"].casefold(),
+        event["id"],
+    )
+
+
 def _list_events(conn, start=None, end=None):
-    clauses = []
-    params = []
     if start and end:
-        clauses.append("start_date <= ? AND end_date >= ?")
-        params.extend([end, start])
+        # Nicht wiederkehrende Termine mit Überlappung; wiederkehrende Termine
+        # werden anschließend für den Zeitraum in einzelne Vorkommen aufgelöst.
+        rows = conn.execute(
+            "SELECT * FROM events WHERE (recurrence = '' AND start_date <= ? AND end_date >= ?) "
+            "OR (recurrence != '' AND start_date <= ? AND "
+            "(recurrence_until IS NULL OR recurrence_until >= ?))",
+            (end, start, end, start),
+        ).fetchall()
     elif start:
-        clauses.append("end_date >= ?")
-        params.append(start)
+        rows = conn.execute(
+            "SELECT * FROM events WHERE end_date >= ? "
+            "OR (recurrence != '' AND (recurrence_until IS NULL OR recurrence_until >= ?))",
+            (start, start),
+        ).fetchall()
     elif end:
-        clauses.append("start_date <= ?")
-        params.append(end)
-    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    rows = conn.execute(
-        "SELECT * FROM events{} ORDER BY start_date ASC, all_day DESC, "
-        "start_time ASC, title COLLATE NOCASE ASC, id ASC".format(where),
-        params,
-    ).fetchall()
+        rows = conn.execute("SELECT * FROM events WHERE start_date <= ?", (end,)).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM events").fetchall()
     if not rows:
         return []
-    ids = [row["id"] for row in rows]
+
+    expand = bool(start and end)
+    range_start = recurrence.parse_date(start) if expand else None
+    range_end = recurrence.parse_date(end) if expand else None
+    result = []
+    for row in rows:
+        base = _event_base(row)
+        if expand and base["recurrence"]:
+            result.extend(recurrence.expand_event(base, range_start, range_end))
+        else:
+            result.append(base)
+    result.sort(key=_event_sort_key)
+
     # In Blöcken abfragen: SQLite begrenzt die Zahl der Platzhalter je Abfrage.
-    member_rows = []
+    ids = sorted({event["id"] for event in result})
+    members_by_event = {}
     chunk_size = 400
     for offset in range(0, len(ids), chunk_size):
         chunk = ids[offset:offset + chunk_size]
         placeholders = ",".join("?" for _ in chunk)
-        member_rows.extend(
-            conn.execute(
-                "SELECT event_id, member_id FROM event_members WHERE event_id IN ({}) "
-                "ORDER BY member_id ASC".format(placeholders),
-                chunk,
-            ).fetchall()
-        )
-    members_by_event = {}
-    for link in member_rows:
-        members_by_event.setdefault(link["event_id"], []).append(link["member_id"])
-    result = []
-    for row in rows:
-        result.append(
-            {
-                "id": row["id"],
-                "title": row["title"],
-                "description": row["description"] or "",
-                "location": row["location"] or "",
-                "allDay": bool(row["all_day"]),
-                "startDate": row["start_date"],
-                "startTime": row["start_time"],
-                "endDate": row["end_date"],
-                "endTime": row["end_time"],
-                "memberIds": members_by_event.get(row["id"], []),
-                "createdAt": row["created_at"],
-                "updatedAt": row["updated_at"],
-            }
-        )
+        for link in conn.execute(
+            "SELECT event_id, member_id FROM event_members WHERE event_id IN ({}) "
+            "ORDER BY member_id ASC".format(placeholders),
+            chunk,
+        ).fetchall():
+            members_by_event.setdefault(link["event_id"], []).append(link["member_id"])
+    for event in result:
+        event["memberIds"] = members_by_event.get(event["id"], [])
     return result
 
 
@@ -401,6 +423,27 @@ def _validate_event_payload(conn, data):
         if end_dt <= start_dt:
             raise ApiError(400, "Das Ende muss nach dem Beginn liegen.")
 
+    raw_reminder = data.get("reminderMinutes")
+    reminder_minutes = None
+    if raw_reminder is not None and raw_reminder != "":
+        if isinstance(raw_reminder, bool) or not isinstance(raw_reminder, int):
+            raise ApiError(400, "Die Erinnerungszeit ist ungültig.")
+        if raw_reminder < 0 or raw_reminder > 43200:
+            raise ApiError(400, "Die Erinnerungszeit ist ungültig.")
+        reminder_minutes = raw_reminder
+
+    rec_value = data.get("recurrence") or ""
+    if not isinstance(rec_value, str) or rec_value not in ("",) + recurrence.EVENT_RECURRENCES:
+        raise ApiError(400, "Die Wiederholung ist ungültig.")
+    rec_until = None
+    if rec_value:
+        raw_until = data.get("recurrenceUntil")
+        if raw_until:
+            until_date = _validate_date(raw_until, "Serienende")
+            if until_date < start_date:
+                raise ApiError(400, "Das Serienende darf nicht vor dem Beginn liegen.")
+            rec_until = until_date.isoformat()
+
     raw_member_ids = data.get("memberIds") or []
     if not isinstance(raw_member_ids, list):
         raise ApiError(400, "Die Teilnehmerliste ist ungültig.")
@@ -433,6 +476,9 @@ def _validate_event_payload(conn, data):
         "start_time": start_time,
         "end_date": end_date.isoformat(),
         "end_time": end_time,
+        "reminder_minutes": reminder_minutes,
+        "recurrence": rec_value,
+        "recurrence_until": rec_until,
         "member_ids": member_ids,
     }
 
@@ -441,8 +487,8 @@ def _insert_event(conn, fields):
     now = _iso_utc()
     cursor = conn.execute(
         "INSERT INTO events (title, description, location, all_day, start_date, "
-        "start_time, end_date, end_time, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "start_time, end_date, end_time, reminder_minutes, recurrence, recurrence_until, "
+        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             fields["title"],
             fields["description"],
@@ -452,6 +498,9 @@ def _insert_event(conn, fields):
             fields["start_time"],
             fields["end_date"],
             fields["end_time"],
+            fields["reminder_minutes"],
+            fields["recurrence"],
+            fields["recurrence_until"],
             now,
             now,
         ),
@@ -468,8 +517,8 @@ def _insert_event(conn, fields):
 def _update_event(conn, event_id, fields):
     conn.execute(
         "UPDATE events SET title = ?, description = ?, location = ?, all_day = ?, "
-        "start_date = ?, start_time = ?, end_date = ?, end_time = ?, updated_at = ? "
-        "WHERE id = ?",
+        "start_date = ?, start_time = ?, end_date = ?, end_time = ?, reminder_minutes = ?, "
+        "recurrence = ?, recurrence_until = ?, updated_at = ? WHERE id = ?",
         (
             fields["title"],
             fields["description"],
@@ -479,6 +528,9 @@ def _update_event(conn, event_id, fields):
             fields["start_time"],
             fields["end_date"],
             fields["end_time"],
+            fields["reminder_minutes"],
+            fields["recurrence"],
+            fields["recurrence_until"],
             _iso_utc(),
             event_id,
         ),
@@ -897,6 +949,21 @@ class Handler(BaseHTTPRequestHandler):
                 data = holidays.get_holidays(conn, state, year)
                 self._send_json(200, data)
                 return
+
+            if path == "/api/today" and method == "GET":
+                self._require_auth(conn)
+                default_day = datetime.now().strftime("%Y-%m-%d")
+                day = _validate_date(query.get("date", [default_day])[0], "Datum").isoformat()
+                events = _list_events(conn, day, day)
+                self._send_json(200, family.build_today(conn, day, events))
+                return
+
+            if family.owns_path(path):
+                self._require_auth(conn)
+                result = family.handle_api(conn, method, path, query, self._read_json)
+                if result is not None:
+                    self._send_json(result[0], result[1])
+                    return
 
             raise ApiError(404, "Nicht gefunden.")
         finally:

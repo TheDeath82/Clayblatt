@@ -1,7 +1,7 @@
 {
-  "name": "Kleeblatt Familienkalender",
+  "name": "Kleeblatt Familienmanager",
   "short_name": "Kleeblatt",
-  "description": "Euer selbst gehosteter Familienkalender mit Feiertagen und Schulferien.",
+  "description": "Euer selbst gehosteter Familienmanager: Termine, Einkaufslisten, Aufgaben, Rezepte, Vorrat und Kontakte.",
   "lang": "de",
   "id": "/",
   "start_url": "/",

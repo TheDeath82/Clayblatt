@@ -48,6 +48,15 @@
   var CACHE_MONTH_LIMIT = 8;
   var WALL_NIGHT_START = 21;
   var WALL_NIGHT_END = 7;
+  var SECTION_KEY = 'kleeblatt.section.v1';
+  var SECTIONS = [
+    ['heute', 'Heute', 'home'],
+    ['calendar', 'Kalender', 'calendar'],
+    ['shopping', 'Einkauf', 'cart'],
+    ['tasks', 'Aufgaben', 'check-square'],
+    ['kitchen', 'Küche', 'pot'],
+    ['family', 'Familie', 'users']
+  ];
 
   var state = {
     screen: 'loading',
@@ -79,6 +88,8 @@
     pickerOpen: false,
     pickerYear: 0,
     activeModal: null,
+    section: 'calendar',
+    hubRendered: false,
     editingEventId: null,
     settingsUi: null,
     wallMode: false,
@@ -87,6 +98,7 @@
       tomorrow: '',
       events: [],
       holidays: {},
+      family: null,
       loaded: false,
       error: '',
       offlineMissing: false,
@@ -253,17 +265,74 @@
     return 'c-neutral';
   }
 
+  function formatRecurrence(rec) {
+    var labels = { daily: 'täglich', weekly: 'wöchentlich', biweekly: 'alle 2 Wochen', monthly: 'monatlich', yearly: 'jährlich' };
+    return labels[rec] || '';
+  }
+
   function formatEventTimeMeta(ev) {
+    var base;
     if (ev.allDay) {
       if (ev.startDate === ev.endDate) {
-        return 'Ganztägig';
+        base = 'Ganztägig';
+      } else {
+        base = 'Ganztägig · ' + formatDateShort(ev.startDate) + ' – ' + formatDateShort(ev.endDate);
       }
-      return 'Ganztägig · ' + formatDateShort(ev.startDate) + ' – ' + formatDateShort(ev.endDate);
+    } else if (ev.startDate === ev.endDate) {
+      base = ev.startTime + '–' + ev.endTime + ' Uhr';
+    } else {
+      base = formatDateShort(ev.startDate) + ', ' + ev.startTime + ' – ' + formatDateShort(ev.endDate) + ', ' + ev.endTime;
     }
-    if (ev.startDate === ev.endDate) {
-      return ev.startTime + '–' + ev.endTime + ' Uhr';
+    if (ev.recurrence) {
+      base += ' · ' + formatRecurrence(ev.recurrence);
     }
-    return formatDateShort(ev.startDate) + ', ' + ev.startTime + ' – ' + formatDateShort(ev.endDate) + ', ' + ev.endTime;
+    return base;
+  }
+
+  function reminderOptionsHtml(timed, selected) {
+    var options = timed
+      ? [[null, 'Keine'], [0, 'Zum Beginn'], [10, '10 Minuten vorher'], [30, '30 Minuten vorher'], [60, '1 Stunde vorher'], [120, '2 Stunden vorher'], [1440, '1 Tag vorher']]
+      : [[null, 'Keine'], [360, 'Am Vortag um 18:00'], [900, 'Am Vortag um 09:00']];
+    var html = '';
+    var found = false;
+    for (var i = 0; i < options.length; i++) {
+      var value = options[i][0] === null ? '' : String(options[i][0]);
+      var isSelected = selected !== null && selected !== undefined && String(selected) === value;
+      if (isSelected) { found = true; }
+      html += '<option value="' + value + '"' + (isSelected ? ' selected' : '') + '>' + esc(options[i][1]) + '</option>';
+    }
+    if (selected !== null && selected !== undefined && !found) {
+      html += '<option value="' + selected + '" selected>' + selected + ' Minuten vorher</option>';
+    }
+    return html;
+  }
+
+  function recurrenceOptionsHtml(selected) {
+    var options = [['', 'Einmalig'], ['daily', 'Täglich'], ['weekly', 'Wöchentlich'], ['biweekly', 'Alle 2 Wochen'], ['monthly', 'Monatlich'], ['yearly', 'Jährlich']];
+    var html = '';
+    for (var i = 0; i < options.length; i++) {
+      html += '<option value="' + options[i][0] + '"' + (options[i][0] === selected ? ' selected' : '') + '>' + esc(options[i][1]) + '</option>';
+    }
+    return html;
+  }
+
+  function syncReminderOptions(timed) {
+    var select = byId('event-reminder');
+    if (!select) {
+      return;
+    }
+    var current = select.value === '' ? null : parseInt(select.value, 10);
+    var allowed = timed ? [null, 0, 10, 30, 60, 120, 1440] : [null, 360, 900];
+    var next = allowed.indexOf(current) !== -1 ? current : null;
+    select.innerHTML = reminderOptionsHtml(timed, next);
+  }
+
+  function syncRecurrenceFields() {
+    var rec = byId('event-recurrence');
+    var wrap = byId('event-recurrence-until-wrap');
+    if (rec && wrap) {
+      wrap.hidden = !rec.value;
+    }
   }
 
   function stateOptionsHtml(selected, withPlaceholder) {
@@ -555,6 +624,46 @@
     storageRemove(CACHE_KEY);
     state.cache = null;
     state.syncAt = '';
+    if (window.KleeblattHub && window.KleeblattHub.clear) {
+      window.KleeblattHub.clear();
+    }
+  }
+
+  function readSection() {
+    var saved = storageGet(SECTION_KEY);
+    for (var i = 0; i < SECTIONS.length; i++) {
+      if (SECTIONS[i][0] === saved && saved !== 'calendar') {
+        return saved;
+      }
+    }
+    return 'calendar';
+  }
+
+  function switchSection(name) {
+    var valid = false;
+    for (var i = 0; i < SECTIONS.length; i++) {
+      if (SECTIONS[i][0] === name) {
+        valid = true;
+      }
+    }
+    if (!valid || state.screen !== 'app' || !state.ready || !state.app) {
+      return;
+    }
+    if (window.KleeblattHub && window.KleeblattHub.leave) {
+      window.KleeblattHub.leave();
+    }
+    state.pickerOpen = false;
+    state.section = name;
+    state.hubRendered = false;
+    if (name === 'calendar') {
+      storageRemove(SECTION_KEY);
+    } else {
+      storageSet(SECTION_KEY, name);
+    }
+    renderApp();
+    if (name === 'calendar') {
+      refreshCurrent();
+    }
   }
 
   function updateCacheFromMonth(year, month, events, holidayCache) {
@@ -647,7 +756,7 @@
     persistCache(cache);
   }
 
-  function updateCacheFromWall(todayKey, tomorrowKey, events, years, holidayCache) {
+  function updateCacheFromWall(todayKey, tomorrowKey, events, years, holidayCache, family) {
     if (!state.app || state.offline) {
       return;
     }
@@ -664,7 +773,8 @@
       date: todayKey,
       tomorrow: tomorrowKey,
       events: events || [],
-      years: years
+      years: years,
+      family: family || null
     };
     pruneCache(cache);
     persistCache(cache);
@@ -982,13 +1092,17 @@
     state.pickerOpen = false;
     state.activeModal = null;
     state.editingEventId = null;
+    state.editingEventIsSeries = false;
     state.settingsUi = null;
     state.formEvents = null;
     state.formEventsRange = null;
     state.conflictSeq++;
+    state.section = readSection();
+    state.hubRendered = false;
     state.wall.seq++;
     state.wall.events = [];
     state.wall.holidays = {};
+    state.wall.family = null;
     state.wall.loaded = false;
     state.wall.error = '';
     state.wall.offlineMissing = false;
@@ -1045,9 +1159,13 @@
     state.pickerOpen = false;
     state.activeModal = null;
     state.editingEventId = null;
+    state.editingEventIsSeries = false;
     state.settingsUi = null;
     state.formEvents = null;
     state.formEventsRange = null;
+    state.section = readSection();
+    state.hubRendered = false;
+    state.wall.family = null;
     els.modalRoot.innerHTML = '';
     document.body.classList.remove('modal-open');
     var today = todayDate();
@@ -1121,7 +1239,7 @@
   function renderSplash() {
     els.app.innerHTML = '<div class="splash"><img src="/icons/icon-192.png" width="76" height="76" alt="">' +
       '<h1 class="splash-title">Kleeblatt</h1>' +
-      '<p class="splash-text">Euer Familienkalender wird geladen …</p>' +
+      '<p class="splash-text">Euer Familienmanager wird geladen …</p>' +
       '<div class="splash-dots" aria-hidden="true"><span></span><span></span><span></span></div></div>';
   }
 
@@ -1130,16 +1248,16 @@
       '<section class="auth-hero" aria-label="Über Kleeblatt">' +
         '<div class="auth-brand"><img src="/icons/icon-192.png" alt=""><span class="auth-brand-name">Kleeblatt</span></div>' +
         '<div class="auth-hero-body">' +
-          '<div class="auth-hero-kicker">Euer eigener Familienkalender</div>' +
+          '<div class="auth-hero-kicker">Euer eigener Familienmanager</div>' +
           '<h1 class="auth-hero-title">' + headline + '</h1>' +
-          '<p class="auth-hero-text">Alle Termine, Ferien und Feiertage an einem Ort – auf dem Küchentablet, auf jedem Handy und auf Wunsch als App.</p>' +
+          '<p class="auth-hero-text">Termine, Einkaufslisten, Aufgaben, Rezepte, Vorrat und Kontakte an einem Ort – auf dem Küchentablet, auf jedem Handy und auf Wunsch als App.</p>' +
           '<ul class="auth-features">' +
-            '<li>' + icon('check') + 'Automatisch alle Schulferien und Feiertage für euer Bundesland</li>' +
-            '<li>' + icon('check') + 'Tablet, Handy, Web-App und Kalender-Abos</li>' +
+            '<li>' + icon('check') + 'Kalender mit Ferien und Feiertagen für euer Bundesland</li>' +
+            '<li>' + icon('check') + 'Einkauf, Aufgaben, Küche, Abholplan und Erinnerungen</li>' +
             '<li>' + icon('check') + 'Eure Daten bleiben auf eurem eigenen Gerät</li>' +
           '</ul>' +
         '</div>' +
-        '<div class="auth-hero-foot">Für zu Hause gemacht · Kleeblatt Familienkalender</div>' +
+        '<div class="auth-hero-foot">Für zu Hause gemacht · Kleeblatt Familienmanager</div>' +
       '</section>' +
       '<section class="auth-card-wrap"><div class="auth-card">' + cardHtml + '</div></section>' +
     '</div>';
@@ -1177,7 +1295,7 @@
         '<button type="submit" class="btn btn-primary auth-submit" id="setup-submit">Kalender einrichten' + icon('arrow-right', 'icon-after') + '</button>' +
       '</form>' +
       '<p class="auth-foot-hint">Eure Daten bleiben auf diesem Gerät. Kein Konto, keine Cloud, keine Werbung.</p>';
-    return renderAuthPage(card, 'Alles, was eure Familie beschäftigt. An einem Ort.');
+    return renderAuthPage(card, 'Mehr als ein Familienkalender.');
   }
 
   var SETUP_PLACEHOLDERS = ['z. B. Mama', 'z. B. Papa', 'z. B. Kind', 'Noch jemand?'];
@@ -1616,6 +1734,9 @@
     if (state.screen !== 'app') {
       return;
     }
+    if (state.section !== 'calendar' && window.KleeblattHub) {
+      window.KleeblattHub.refresh();
+    }
     loadMonth({ silent: true });
     loadUpcoming(true);
   }
@@ -1626,6 +1747,10 @@
     }
     if (state.wallMode) {
       loadWallData();
+      return;
+    }
+    if (state.section !== 'calendar' && window.KleeblattHub) {
+      window.KleeblattHub.refresh();
       return;
     }
     refreshCurrent();
@@ -1654,6 +1779,16 @@
       els.app.innerHTML = renderWall();
       return;
     }
+    if (state.section !== 'calendar' && window.KleeblattHub) {
+      if (state.hubRendered && byId('hub-root')) {
+        return;
+      }
+      els.app.innerHTML = '<div class="app-shell hub-shell">' + renderTopbar() + renderSectionNav() + '<div id="hub-root" class="hub-root"></div></div>';
+      state.hubRendered = true;
+      window.KleeblattHub.mount(state.section);
+      return;
+    }
+    state.hubRendered = false;
     var today = todayIso();
     var legend = renderLegend();
     var warning = renderWarningHtml();
@@ -1665,6 +1800,7 @@
 
     els.app.innerHTML = '<div class="app-shell">' +
       renderTopbar() +
+      renderSectionNav() +
       '<div class="layout">' +
         '<main class="calendar-wrap">' +
           '<section class="calendar-card" aria-label="Monatskalender">' +
@@ -1695,11 +1831,11 @@
         '<img class="brand-logo" src="/icons/icon-192.png" alt="">' +
         '<div class="brand-text">' +
           '<div class="brand-name">' + esc(app.familyName) + '</div>' +
-          '<div class="brand-sub">Familienkalender · ' + esc(app.stateName) + '</div>' +
+          '<div class="brand-sub">Familienmanager · ' + esc(app.stateName) + '</div>' +
         '</div>' +
       '</div>' +
       '<div class="top-center">' +
-        '<div class="month-controls">' +
+        (state.section === 'calendar' ? '<div class="month-controls">' +
           '<div class="month-picker-wrap">' +
             '<div class="month-nav">' +
               '<button type="button" class="icon-btn" data-action="prev-month" aria-label="Vorheriger Monat" title="Vorheriger Monat">' + icon('chevron-left') + '</button>' +
@@ -1711,7 +1847,7 @@
             (state.pickerOpen ? renderPickerHtml() : '') +
           '</div>' +
           '<button type="button" class="btn btn-outline today-btn" data-action="today">Heute</button>' +
-        '</div>' +
+        '</div>' : '') +
       '</div>' +
       '<div class="top-actions">' +
         renderAvatarStack(state.members, 4) +
@@ -1721,6 +1857,17 @@
         (state.offline ? '' : '<button type="button" class="btn btn-primary btn-add" data-action="new-event" aria-label="Neuer Termin" title="Neuer Termin">' + icon('plus') + '<span class="btn-add-label">Termin eintragen</span></button>') +
       '</div>' +
     '</header>';
+  }
+
+  function renderSectionNav() {
+    var html = '<nav class="section-nav" aria-label="Bereiche">';
+    for (var i = 0; i < SECTIONS.length; i++) {
+      var active = SECTIONS[i][0] === state.section;
+      html += '<button type="button" class="section-tab' + (active ? ' is-active' : '') + '"' +
+        (active ? ' aria-current="page"' : '') +
+        ' data-action="switch-section" data-section="' + SECTIONS[i][0] + '">' + icon(SECTIONS[i][2]) + '<span>' + SECTIONS[i][1] + '</span></button>';
+    }
+    return html + '</nav>';
   }
 
   function renderPickerHtml() {
@@ -2015,8 +2162,10 @@
     }
     if (cache && cache.wall && cache.wall.date === todayKey) {
       state.wall.events = cache.wall.events || [];
+      state.wall.family = cache.wall.family || null;
     } else {
       state.wall.events = [];
+      state.wall.family = null;
       state.wall.offlineMissing = true;
     }
     state.wall.holidays = {
@@ -2061,7 +2210,12 @@
         return { ok: false, year: year, error: err };
       });
     });
-    Promise.all([eventsReq, Promise.all(holReqs)]).then(function (results) {
+    var familyReq = api('GET', '/api/today?date=' + todayKey).then(function (data) {
+      return { ok: true, data: data };
+    }, function () {
+      return { ok: false, data: null };
+    });
+    Promise.all([eventsReq, Promise.all(holReqs), familyReq]).then(function (results) {
       if (seq !== state.wall.seq) {
         return;
       }
@@ -2070,6 +2224,7 @@
       }
       var evResult = results[0];
       var holResults = results[1];
+      state.wall.family = results[2] && results[2].ok ? results[2].data : null;
       for (var h = 0; h < holResults.length; h++) {
         if (holResults[h].ok && holResults[h].data && holResults[h].data.state === state.app.state) {
           state.holidayCache[holResults[h].year] = holResults[h].data;
@@ -2111,7 +2266,7 @@
         today: holidayNamesForDate(todayKey, state.holidayCache),
         tomorrow: holidayNamesForDate(tomorrowKey, state.holidayCache)
       };
-      updateCacheFromWall(todayKey, tomorrowKey, events, years, state.holidayCache);
+      updateCacheFromWall(todayKey, tomorrowKey, events, years, state.holidayCache, state.wall.family);
       if (state.wallMode) {
         renderApp();
       }
@@ -2163,6 +2318,50 @@
     '</section>';
   }
 
+  function renderWallFamily(family) {
+    if (!family) {
+      return '';
+    }
+    var tasksHtml = '';
+    var tasks = (family.tasks || []).concat(family.trash || []);
+    for (var i = 0; i < tasks.length && i < 5; i++) {
+      var task = tasks[i];
+      var when = 'heute';
+      if (task.dueDate < family.date) {
+        when = 'überfällig';
+      } else if (task.dueDate > family.date) {
+        when = task.dueDate === isoDate(addDays(parseIso(family.date), 1)) ? 'morgen' : formatDateShort(task.dueDate);
+      }
+      tasksHtml += '<div class="wall-fam-row"><span class="wall-fam-main">' + esc(task.title) + '</span><span class="wall-fam-meta">' + esc(when) + '</span></div>';
+    }
+    if (tasks.length > 5) {
+      tasksHtml += '<div class="wall-fam-more">+' + (tasks.length - 5) + ' weitere</div>';
+    }
+    var shop = family.shopping || { lists: [], openCount: 0 };
+    var shopHtml = '';
+    for (var l = 0; l < shop.lists.length && l < 3; l++) {
+      var list = shop.lists[l];
+      if (!list.openCount) {
+        continue;
+      }
+      var names = [];
+      for (var n = 0; n < list.items.length && n < 4; n++) {
+        names.push((list.items[n].urgent ? '!' : '') + list.items[n].name);
+      }
+      shopHtml += '<div class="wall-fam-row"><span class="wall-fam-main">' + esc(list.name) + ' <span class="wall-fam-meta">' + list.openCount + ' offen</span></span><span class="wall-fam-meta">' + esc(names.join(', ')) + (list.openCount > names.length ? ' …' : '') + '</span></div>';
+    }
+    var pickupHtml = '';
+    var pickups = family.pickups || [];
+    for (var p = 0; p < pickups.length && p < 4; p++) {
+      pickupHtml += '<div class="wall-fam-row"><span class="wall-fam-main">' + (pickups[p].time ? esc(pickups[p].time) + ' · ' : '') + esc(pickups[p].person) + '</span><span class="wall-fam-meta">' + esc(pickups[p].child ? pickups[p].child + ' abholen' : '') + (pickups[p].note ? ' · ' + esc(pickups[p].note) : '') + '</span></div>';
+    }
+    return '<div class="wall-family">' +
+      '<section class="wall-fam-col"><div class="wall-fam-title">Aufgaben &amp; Müll</div>' + (tasksHtml || '<div class="wall-fam-empty">Alles erledigt</div>') + '</section>' +
+      '<section class="wall-fam-col"><div class="wall-fam-title">Einkauf</div>' + (shopHtml || '<div class="wall-fam-empty">Nichts offen</div>') + '</section>' +
+      '<section class="wall-fam-col"><div class="wall-fam-title">Abholung</div>' + (pickupHtml || '<div class="wall-fam-empty">Heute nichts geplant</div>') + '</section>' +
+    '</div>';
+  }
+
   function renderWall() {
     var now = new Date();
     var todayDateOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -2192,7 +2391,7 @@
       content = '<div class="wall-days">' +
         renderWallDay(todayKey, 'Heute', hol.today, state.wall.events) +
         renderWallDay(tomorrowKey, 'Morgen', hol.tomorrow, state.wall.events) +
-      '</div>';
+      '</div>' + renderWallFamily(state.wall.family);
     }
     var foot = '';
     if (state.offline) {
@@ -2226,8 +2425,12 @@
     if (state.activeModal) {
       closeModal();
     }
+    if (window.KleeblattHub && window.KleeblattHub.leave) {
+      window.KleeblattHub.leave();
+    }
     state.pickerOpen = false;
     state.wallMode = true;
+    state.hubRendered = false;
     storageSet(WALL_KEY, '1');
     renderApp();
     loadWallData();
@@ -2241,7 +2444,9 @@
     storageRemove(WALL_KEY);
     exitFullscreenQuietly();
     renderApp();
-    refreshActiveView();
+    if (state.section === 'calendar') {
+      refreshActiveView();
+    }
   }
 
   function handleDayChange(newToday) {
@@ -2254,6 +2459,12 @@
         loadWallData();
       }
       renderApp();
+      return;
+    }
+    if (state.section !== 'calendar' && window.KleeblattHub) {
+      if (!state.activeModal && !state.offline) {
+        window.KleeblattHub.refresh();
+      }
       return;
     }
     if (state.activeModal) {
@@ -2424,20 +2635,25 @@
     var readOnly = !!options.readOnly || state.offline;
     var isCopy = !!options.copy && !!ev;
     var isEdit = !!ev && !isCopy;
+    state.editingEventIsSeries = !!(isEdit && ev.recurrence);
     if (state.pickerOpen) {
       state.pickerOpen = false;
       renderApp();
     }
     var recent = getRecent();
     var defaultPair = recent.times.length ? recent.times[0] : null;
-    var startDate = ev ? ev.startDate : (presetDate || state.selectedDate || todayIso());
-    var endDate = ev ? ev.endDate : startDate;
+    var seriesDates = isEdit && ev.recurrence && ev.seriesStartDate;
+    var startDate = ev ? (seriesDates ? ev.seriesStartDate : ev.startDate) : (presetDate || state.selectedDate || todayIso());
+    var endDate = ev ? (seriesDates ? (ev.seriesEndDate || ev.seriesStartDate) : ev.endDate) : startDate;
     var isTimed = ev ? !ev.allDay : false;
     var startTimeVal = ev && ev.startTime ? ev.startTime : (defaultPair ? defaultPair.start : '09:00');
     var endTimeVal = ev && ev.endTime ? ev.endTime : (defaultPair ? defaultPair.end : '10:00');
     var title = ev ? ev.title : '';
     var location = ev ? ev.location : '';
     var description = ev ? ev.description : '';
+    var reminderMinutes = ev && ev.reminderMinutes !== null && ev.reminderMinutes !== undefined ? ev.reminderMinutes : null;
+    var recurrence = ev ? (ev.recurrence || '') : '';
+    var recurrenceUntil = ev ? (ev.recurrenceUntil || '') : '';
     var dis = readOnly ? ' disabled' : '';
 
     var selectedMemberIds = [];
@@ -2520,6 +2736,25 @@
               '<div class="field-hint">Bei ganztägigen Terminen ist das Ende der letzte Tag, an dem der Termin gilt.</div>' +
             '</div>' +
             '<div class="field">' +
+              '<div class="form-row">' +
+                '<div class="form-col">' +
+                  '<label class="field-label field-label-sub" for="event-reminder">Erinnerung</label>' +
+                  '<div class="select-wrap"><select class="select" id="event-reminder"' + dis + '>' + reminderOptionsHtml(isTimed, reminderMinutes) + '</select></div>' +
+                '</div>' +
+                '<div class="form-col">' +
+                  '<label class="field-label field-label-sub" for="event-recurrence">Wiederholung</label>' +
+                  '<div class="select-wrap"><select class="select" id="event-recurrence"' + dis + '>' + recurrenceOptionsHtml(recurrence) + '</select></div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="form-row" id="event-recurrence-until-wrap"' + (recurrence ? '' : ' hidden') + '>' +
+                '<div class="form-col">' +
+                  '<label class="field-label field-label-sub" for="event-recurrence-until">Serie endet am <span class="optional">(optional)</span></label>' +
+                  '<input class="input" id="event-recurrence-until" type="date" value="' + esc(recurrenceUntil) + '"' + dis + '>' +
+                '</div>' +
+              '</div>' +
+              '<div class="field-hint">Erinnerungen kommen per ntfy (einzurichten unter Familie → Erinnerungen). Wiederkehrende Termine gelten für die ganze Serie.</div>' +
+            '</div>' +
+            '<div class="field">' +
               '<span class="field-label">Wer ist dabei?</span>' +
               '<div class="chip-list" id="event-members">' + memberChips + '</div>' +
             '</div>' +
@@ -2576,6 +2811,7 @@
     document.body.classList.remove('modal-open');
     state.activeModal = null;
     state.editingEventId = null;
+    state.editingEventIsSeries = false;
     state.settingsUi = null;
     state.formEvents = null;
     state.formEventsRange = null;
@@ -2620,6 +2856,7 @@
         endDate.value = startDate.value;
       }
     }
+    syncReminderOptions(timed);
     refreshConflictCheck();
   }
 
@@ -2835,6 +3072,17 @@
       memberIds.push(parseInt(selectedChips[i].getAttribute('data-member-id'), 10));
     }
 
+    var reminderEl = byId('event-reminder');
+    var reminderMinutes = reminderEl && reminderEl.value !== '' ? parseInt(reminderEl.value, 10) : null;
+    var recurrenceEl = byId('event-recurrence');
+    var recurrence = recurrenceEl ? recurrenceEl.value : '';
+    var untilEl = byId('event-recurrence-until');
+    var recurrenceUntil = recurrence && untilEl ? untilEl.value : '';
+    if (recurrence && recurrenceUntil && recurrenceUntil < startDate) {
+      showFormError(errorId, 'Das Serienende darf nicht vor dem Beginn liegen.');
+      return;
+    }
+
     var payload = {
       title: title,
       description: description,
@@ -2844,6 +3092,9 @@
       startTime: timed ? startTime : null,
       endDate: endDate,
       endTime: timed ? endTime : null,
+      reminderMinutes: reminderMinutes,
+      recurrence: recurrence,
+      recurrenceUntil: recurrenceUntil || null,
       memberIds: memberIds
     };
 
@@ -2867,7 +3118,8 @@
       toast('Offline können Termine nur angesehen werden.');
       return;
     }
-    if (!window.confirm('Diesen Termin wirklich löschen?')) {
+    var question = state.editingEventIsSeries ? 'Diese Terminserie wirklich löschen?' : 'Diesen Termin wirklich löschen?';
+    if (!window.confirm(question)) {
       return;
     }
     setBusy(btn, true, 'Löschen …');
@@ -3676,6 +3928,12 @@
     });
     window.addEventListener('online', function () {
       if (state.screen === 'app' && state.ready) {
+        if (state.offline && state.section !== 'calendar' && window.KleeblattHub) {
+          state.offline = false;
+          state.hubRendered = false;
+          renderApp();
+          return;
+        }
         refreshActiveView();
       }
     });
@@ -3814,7 +4072,8 @@
         toast('Offline können Termine nur angesehen werden.');
         return;
       }
-      openEventModal(null, actionEl.getAttribute('data-date') || state.selectedDate);
+      var fallbackDate = state.section === 'calendar' ? state.selectedDate : todayIso();
+      openEventModal(null, actionEl.getAttribute('data-date') || fallbackDate);
       return;
     }
     if (action === 'close-modal') {
@@ -3849,6 +4108,10 @@
     }
     if (action === 'fullscreen') {
       toggleFullscreen();
+      return;
+    }
+    if (action === 'switch-section') {
+      switchSection(actionEl.getAttribute('data-section'));
       return;
     }
     if (action === 'open-settings') {
@@ -3989,6 +4252,9 @@
     if (target.id === 'event-start-date' || target.id === 'event-end-date' || target.id === 'event-start-time' || target.id === 'event-end-time') {
       refreshConflictCheck();
     }
+    if (target.id === 'event-recurrence') {
+      syncRecurrenceFields();
+    }
   }
 
   function onDocumentKeydown(event) {
@@ -4016,6 +4282,21 @@
       event.target.click();
     }
   }
+
+  window.KleeblattApp = {
+    toast: toast,
+    switchSection: switchSection,
+    newEvent: function (dateIso) {
+      if (state.screen !== 'app' || !state.ready) {
+        return;
+      }
+      if (state.offline) {
+        toast('Offline können Termine nur angesehen werden.');
+        return;
+      }
+      openEventModal(null, dateIso || todayIso());
+    }
+  };
 
   function registerServiceWorker() {
     if ('serviceWorker' in navigator && window.isSecureContext !== false) {

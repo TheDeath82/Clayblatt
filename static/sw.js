@@ -1,5 +1,5 @@
 /* Kleeblatt Service Worker: App-Hülle für Offline, API immer aus dem Netz. */
-var CACHE_NAME = 'kleeblatt-shell-v5';
+var CACHE_NAME = 'kleeblatt-shell-v6';
 var ZROK_BYPASS_HEADER = 'skip_zrok_interstitial';
 var CORE_FILES = [
   '/',
@@ -7,7 +7,9 @@ var CORE_FILES = [
   '/theme.js',
   '/styles.css',
   '/themes.css',
+  '/hub.css',
   '/app.js',
+  '/hub.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-192-salmon.png',

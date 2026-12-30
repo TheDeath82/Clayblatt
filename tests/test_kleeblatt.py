@@ -13,14 +13,14 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from kleeblatt import backup, db, holidays, ical, security, web  # noqa: E402
+from kleeblatt import backup, db, family, holidays, ical, notify, recurrence, security, web  # noqa: E402
 
 
 class TempDatabaseMixin:
@@ -849,6 +849,406 @@ class ApiFlowTests(unittest.TestCase):
         local = ApiClient(self.base)
         status, _, data = local.json("POST", "/api/login", {"password": "neuespasswort"})
         self.assertEqual(status, 200, data)
+
+
+class RecurrenceTests(unittest.TestCase):
+    def test_expand_weekly_with_until(self):
+        event = {
+            "id": 1,
+            "title": "Turnen",
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-01",
+            "recurrence": "weekly",
+            "recurrenceUntil": "2027-01-22",
+        }
+        occurrences = recurrence.expand_event(event, date(2027, 1, 1), date(2027, 2, 28))
+        self.assertEqual(
+            [item["startDate"] for item in occurrences],
+            ["2027-01-01", "2027-01-08", "2027-01-15", "2027-01-22"],
+        )
+        # Jedes Vorkommen kennt Beginn und Ende der Serie (für das Bearbeiten).
+        self.assertEqual(occurrences[1]["seriesStartDate"], "2027-01-01")
+        self.assertEqual(occurrences[1]["seriesEndDate"], "2027-01-01")
+        # Der Zeitraum schneidet die Serie an: nur passende Vorkommen.
+        clipped = recurrence.expand_event(event, date(2027, 1, 8), date(2027, 1, 9))
+        self.assertEqual([item["startDate"] for item in clipped], ["2027-01-08"])
+        self.assertEqual(recurrence.expand_event(event, date(2027, 1, 10), date(2027, 1, 12)), [])
+
+    def test_expand_monthly_clamps_month_end(self):
+        event = {
+            "id": 2,
+            "title": "Miete",
+            "startDate": "2027-01-31",
+            "endDate": "2027-01-31",
+            "recurrence": "monthly",
+            "recurrenceUntil": None,
+        }
+        occurrences = recurrence.expand_event(event, date(2027, 1, 1), date(2027, 4, 30))
+        self.assertEqual(
+            [item["startDate"] for item in occurrences],
+            ["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"],
+        )
+
+    def test_expand_biweekly_multiday_overlap(self):
+        event = {
+            "id": 3,
+            "title": "Wochenende",
+            "startDate": "2027-01-01",
+            "endDate": "2027-01-03",
+            "recurrence": "biweekly",
+            "recurrenceUntil": None,
+        }
+        occurrences = recurrence.expand_event(event, date(2027, 1, 10), date(2027, 1, 31))
+        starts = [item["startDate"] for item in occurrences]
+        # 15.1.–17.1. und 29.1.–31.1. liegen im Zeitraum.
+        self.assertEqual(starts, ["2027-01-15", "2027-01-29"])
+        self.assertEqual(occurrences[0]["endDate"], "2027-01-17")
+
+    def test_next_task_due_rolls_forward(self):
+        self.assertEqual(
+            recurrence.next_task_due(date(2026, 12, 1), "week", 1, date(2026, 12, 30)),
+            date(2027, 1, 5),
+        )
+        self.assertEqual(
+            recurrence.next_task_due(date(2026, 12, 29), "day", 1, date(2026, 12, 30)),
+            date(2026, 12, 31),
+        )
+        self.assertEqual(
+            recurrence.next_task_due(date(2026, 1, 31), "month", 1, date(2026, 2, 1)),
+            date(2026, 2, 28),
+        )
+        self.assertIsNone(recurrence.next_task_due(date(2026, 1, 1), "", 1, date(2026, 1, 1)))
+
+
+class FamilyApiTests(TempDatabaseMixin, unittest.TestCase):
+    def setUp(self):
+        self.make_temp_db()
+
+    def call(self, method, path, body=None, query=None):
+        return family.handle_api(
+            self.conn, method, path, query or {}, lambda: body if body is not None else {}
+        )
+
+    def test_shopping_flow_with_price_note_and_repeat(self):
+        status, data = self.call("GET", "/api/shopping")
+        self.assertEqual(status, 200)
+        list_id = data["lists"][0]["id"]
+        status, data = self.call("POST", "/api/stores", {"name": "Rewe"})
+        self.assertEqual(status, 201)
+        store_id = data["shopping"]["stores"][0]["id"]
+        status, data = self.call(
+            "POST",
+            "/api/shopping/items",
+            {
+                "listId": list_id,
+                "name": "Milch",
+                "quantity": "1 l",
+                "storeId": store_id,
+                "priceNote": "1,29 €",
+                "repeatDays": 7,
+                "urgent": True,
+            },
+        )
+        self.assertEqual(status, 201)
+        item = data["shopping"]["items"][0]
+        self.assertEqual(item["priceNote"], "1,29 €")
+        self.assertEqual(item["storeId"], store_id)
+        self.assertTrue(item["urgent"])
+        self.assertEqual(item["repeatDays"], 7)
+        self.assertEqual(data["shopping"]["recent"][0]["name"], "Milch")
+
+        status, data = self.call("PUT", "/api/shopping/items/{}".format(item["id"]), {"checked": True})
+        self.assertEqual(status, 200)
+        checked = [entry for entry in data["shopping"]["items"] if entry["id"] == item["id"]][0]
+        self.assertTrue(checked["checked"])
+        self.assertTrue(checked["checkedAt"])
+        # Erledigte löschen lässt wiederkehrende Artikel stehen.
+        status, data = self.call("POST", "/api/shopping/clear-checked", {"listId": list_id})
+        self.assertEqual(status, 200)
+        self.assertEqual([entry["id"] for entry in data["shopping"]["items"]], [item["id"]])
+        # Nach Ablauf der Wiederholung taucht der Artikel wieder auf.
+        old = recurrence.utc_now_iso(datetime.now(timezone.utc) - timedelta(days=8))
+        self.conn.execute(
+            "UPDATE shopping_items SET checked = 1, checked_at = ? WHERE id = ?",
+            (old, item["id"]),
+        )
+        self.conn.commit()
+        status, data = self.call("GET", "/api/shopping")
+        self.assertFalse(data["items"][0]["checked"])
+        # Die letzte Liste und ungültige Märkte sind geschützt.
+        with self.assertRaises(family.ApiError):
+            self.call("DELETE", "/api/shopping/lists/{}".format(list_id))
+        with self.assertRaises(family.ApiError):
+            self.call("POST", "/api/stores", {"name": "rewe"})
+
+    def test_recipe_and_plan_merge_into_shopping(self):
+        list_id = self.call("GET", "/api/shopping")[1]["lists"][0]["id"]
+        self.call("POST", "/api/shopping/items", {"listId": list_id, "name": "Mehl", "quantity": "300 g"})
+        status, data = self.call(
+            "POST",
+            "/api/recipes",
+            {
+                "title": "Pfannkuchen",
+                "url": "https://www.chefkoch.de/rezepte/1/pfannkuchen.html",
+                "servings": "4",
+                "ingredients": [
+                    {"name": "Mehl", "quantity": "200", "unit": "g"},
+                    {"name": "Eier", "quantity": "2", "unit": ""},
+                    {"name": "Mehl", "quantity": "100", "unit": "g"},
+                ],
+            },
+        )
+        self.assertEqual(status, 201)
+        recipe_id = data["recipe"]["id"]
+        with self.assertRaises(family.ApiError):
+            self.call("POST", "/api/recipes", {"title": "Kaputt", "url": "javascript:alert(1)"})
+        status, data = self.call("POST", "/api/recipes/{}/to-shopping".format(recipe_id), {"listId": list_id})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["added"], 3)
+        items = self.call("GET", "/api/shopping")[1]["items"]
+        mehl = [entry for entry in items if entry["name"] == "Mehl"]
+        self.assertEqual(len(mehl), 1)
+        self.assertEqual(mehl[0]["quantity"], "600 g")
+        self.assertEqual(len([entry for entry in items if entry["name"] == "Eier"]), 1)
+
+        status, _ = self.call("POST", "/api/plan", {"date": "2027-01-04", "slot": "Abend", "recipeId": recipe_id})
+        self.assertEqual(status, 201)
+        kitchen = self.call("GET", "/api/kitchen", query={"start": ["2027-01-04"], "end": ["2027-01-10"]})[1]
+        self.assertEqual(len(kitchen["plan"]), 1)
+        self.assertEqual(kitchen["plan"][0]["title"], "Pfannkuchen")
+        status, data = self.call(
+            "POST", "/api/plan/week-to-shopping", {"start": "2027-01-04", "end": "2027-01-10", "listId": list_id}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["added"], 3)
+
+    def test_tasks_trash_and_today(self):
+        status, data = self.call(
+            "POST",
+            "/api/tasks",
+            {
+                "title": "Restmüll",
+                "category": "trash",
+                "dueDate": "2026-12-30",
+                "repeatUnit": "week",
+                "repeatEvery": 1,
+                "reminderTime": "18:00",
+            },
+        )
+        self.assertEqual(status, 201)
+        task = data["tasks"][0]
+        self.assertEqual(task["category"], "trash")
+        status, data = self.call("POST", "/api/tasks/{}/toggle".format(task["id"]), {})
+        self.assertEqual(status, 200)
+        rolled = [entry for entry in data["tasks"] if entry["id"] == task["id"]][0]
+        self.assertFalse(rolled["done"])
+        self.assertGreater(rolled["dueDate"], "2026-12-30")
+        self.assertEqual(data["weekDone"][0]["count"], 1)
+        status, data = self.call("POST", "/api/tasks", {"title": "Fenster putzen", "dueDate": "2026-12-30"})
+        one_off = [entry for entry in data["tasks"] if entry["title"] == "Fenster putzen"][0]
+        status, data = self.call("POST", "/api/tasks/{}/toggle".format(one_off["id"]), {})
+        self.assertTrue([entry for entry in data["tasks"] if entry["id"] == one_off["id"]][0]["done"])
+
+        # Heute-Übersicht enthält Aufgaben und Müllabfuhr.
+        self.call("POST", "/api/tasks", {"title": "Heute wichtig", "dueDate": "2026-12-30"})
+        today = family.build_today(self.conn, "2026-12-30", [])
+        for key in ("date", "events", "tasks", "trash", "shopping", "pickups", "pantryExpiring"):
+            self.assertIn(key, today)
+        self.assertIn("Heute wichtig", [entry["title"] for entry in today["tasks"]])
+
+    def test_contacts_pickups_and_reminder_validation(self):
+        status, data = self.call(
+            "POST",
+            "/api/contacts",
+            {"name": "Oma", "role": "Oma", "phone": "0170", "emergency": True},
+        )
+        self.assertEqual(status, 201)
+        self.assertTrue(data["contacts"][0]["emergency"])
+        status, data = self.call(
+            "POST", "/api/pickups", {"weekday": 2, "time": "15:30", "child": "Ben", "person": "Oma"}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(data["pickups"][0]["weekday"], 2)
+        status, data = self.call("PUT", "/api/reminders", {"url": "https://ntfy.sh", "topic": "familie-test"})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["enabled"])
+        self.assertFalse(data["hasToken"])
+        status, data = self.call("GET", "/api/family")
+        self.assertEqual(status, 200)
+        self.assertIn("contacts", data)
+        self.assertIn("pickups", data)
+        for bad in (
+            {"url": "ftp://ntfy.sh", "topic": "test"},
+            {"url": "https://ntfy.sh", "topic": "kein thema!"},
+        ):
+            self.call("PUT", "/api/reminders", {"url": "https://ntfy.sh", "topic": ""})
+            with self.assertRaises(family.ApiError):
+                self.call("PUT", "/api/reminders", bad)
+
+    def test_off_cache_unknown_barcode(self):
+        # Unbekannte Barcodes werden abgelehnt, ohne das Netz zu fragen.
+        with self.assertRaises(family.ApiError):
+            self.call("GET", "/api/off/product/123")
+
+
+class MigrationTests(unittest.TestCase):
+    def test_old_database_gets_new_columns_and_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir, old_path = db.DATA_DIR, db.DB_PATH
+            db.DATA_DIR = Path(tmp)
+            db.DB_PATH = db.DATA_DIR / "old.db"
+            try:
+                conn = sqlite3.connect(str(db.DB_PATH))
+                conn.executescript(
+                    "CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, "
+                    "description TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', "
+                    "all_day INTEGER NOT NULL DEFAULT 0, start_date TEXT NOT NULL, start_time TEXT, "
+                    "end_date TEXT NOT NULL, end_time TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);"
+                    "INSERT INTO events (title, start_date, end_date, created_at, updated_at) "
+                    "VALUES ('Alt', '2026-01-01', '2026-01-01', 'x', 'x');"
+                )
+                conn.commit()
+                conn.close()
+                db.init_db()
+                conn = db.connect()
+                columns = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
+                self.assertTrue({"reminder_minutes", "recurrence", "recurrence_until"}.issubset(columns))
+                row = conn.execute("SELECT * FROM events").fetchone()
+                self.assertEqual(row["title"], "Alt")
+                self.assertEqual(row["recurrence"], "")
+                self.assertIsNone(row["reminder_minutes"])
+                tables = {
+                    row["name"]
+                    for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                }
+                for name in (
+                    "stores",
+                    "shopping_lists",
+                    "shopping_items",
+                    "tasks",
+                    "recipes",
+                    "meal_plan",
+                    "pantry_items",
+                    "contacts",
+                    "pickups",
+                    "reminder_log",
+                    "off_cache",
+                ):
+                    self.assertIn(name, tables)
+                conn.close()
+            finally:
+                db.DATA_DIR = old_dir
+                db.DB_PATH = old_path
+
+
+class ReminderTests(TempDatabaseMixin, unittest.TestCase):
+    def setUp(self):
+        self.make_temp_db()
+
+    def test_due_reminders_and_deduplication(self):
+        self.conn.execute(
+            "INSERT INTO events (title, all_day, start_date, end_date, start_time, "
+            "reminder_minutes, recurrence, created_at, updated_at) "
+            "VALUES ('Arzt', 0, '2027-01-10', '2027-01-10', '10:00', 30, '', 'x', 'x')"
+        )
+        self.conn.execute(
+            "INSERT INTO tasks (title, due_date, reminder_time, category, created_at, updated_at) "
+            "VALUES ('Müll raus', '2027-01-10', '09:30', 'trash', 'x', 'x')"
+        )
+        self.conn.commit()
+        now = datetime(2027, 1, 10, 9, 30)
+        due = notify.due_reminders(self.conn, now)
+        self.assertEqual(len(due), 2)
+        keys = sorted(item["key"] for item in due)
+        self.assertEqual(keys, ["event:1:2027-01-10:10:00", "task:1:2027-01-10"])
+        event_item = [item for item in due if item["kind"] == "event"][0]
+        self.assertEqual(event_item["message"], "Heute 10:00")
+        task_item = [item for item in due if item["kind"] == "task"][0]
+        self.assertEqual(task_item["message"], "Heute fällig · Müll rausstellen")
+        # Zu früh: noch nichts fällig.
+        self.assertEqual(notify.due_reminders(self.conn, datetime(2027, 1, 10, 8, 0)), [])
+
+        settings = {"url": "https://ntfy.sh", "topic": "familie-test", "token": ""}
+        calls = []
+        original = notify.send_ntfy
+        notify.send_ntfy = lambda url, topic, token, title, message: calls.append((title, message))
+        try:
+            sent = notify.run_due(self.conn, now, settings)
+            self.assertEqual(sorted(sent), keys)
+            self.assertEqual(len(calls), 2)
+            # Zweiter Lauf schickt nichts doppelt.
+            self.assertEqual(notify.run_due(self.conn, now, settings), [])
+            self.assertEqual(len(calls), 2)
+        finally:
+            notify.send_ntfy = original
+
+    def test_failed_send_is_not_marked(self):
+        self.conn.execute(
+            "INSERT INTO events (title, all_day, start_date, end_date, start_time, "
+            "reminder_minutes, recurrence, created_at, updated_at) "
+            "VALUES ('Arzt', 0, '2027-01-10', '2027-01-10', '10:00', 30, '', 'x', 'x')"
+        )
+        self.conn.commit()
+        now = datetime(2027, 1, 10, 9, 30)
+        settings = {"url": "https://ntfy.sh", "topic": "familie-test", "token": ""}
+        original = notify.send_ntfy
+
+        def failing(*args, **kwargs):
+            raise notify.NotifyError("nicht erreichbar")
+
+        notify.send_ntfy = failing
+        try:
+            self.assertEqual(notify.run_due(self.conn, now, settings), [])
+        finally:
+            notify.send_ntfy = original
+        count = self.conn.execute("SELECT COUNT(*) AS n FROM reminder_log").fetchone()["n"]
+        self.assertEqual(count, 0)
+        # Ohne Thema wird gar nichts versucht.
+        self.assertEqual(notify.run_due(self.conn, now, {"url": "https://ntfy.sh", "topic": "", "token": ""}), [])
+
+    def test_ical_recurrence_and_alarm(self):
+        events = [
+            {
+                "id": 1,
+                "title": "Turnen",
+                "description": "",
+                "location": "",
+                "allDay": False,
+                "startDate": "2027-01-05",
+                "startTime": "15:30",
+                "endDate": "2027-01-05",
+                "endTime": "16:30",
+                "reminderMinutes": 60,
+                "recurrence": "weekly",
+                "recurrenceUntil": "2027-02-02",
+                "memberIds": [],
+                "createdAt": "x",
+                "updatedAt": "x",
+            },
+            {
+                "id": 2,
+                "title": "Müllabfuhr",
+                "description": "",
+                "location": "",
+                "allDay": True,
+                "startDate": "2027-01-06",
+                "endDate": "2027-01-06",
+                "startTime": None,
+                "endTime": None,
+                "reminderMinutes": 360,
+                "recurrence": "biweekly",
+                "recurrenceUntil": "2027-03-31",
+                "memberIds": [],
+                "createdAt": "x",
+                "updatedAt": "x",
+            },
+        ]
+        body = ical.build_calendar(events).replace("\r\n ", "")
+        self.assertIn("RRULE:FREQ=WEEKLY;UNTIL=20270202T235959Z", body)
+        self.assertIn("RRULE:FREQ=WEEKLY;INTERVAL=2;UNTIL=20270331", body)
+        self.assertIn("TRIGGER:-PT60M", body)
+        self.assertIn("TRIGGER:-PT360M", body)
+        self.assertEqual(body.count("BEGIN:VALARM"), 2)
 
 
 if __name__ == "__main__":
