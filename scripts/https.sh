@@ -285,17 +285,30 @@ watchdog_loop() {
   done
 }
 
+release_share_name() {
+  # Entfernt einen alten Tunnel, der den Namen noch belegt. Das passiert,
+  # wenn zrok2 nicht sauber beendet wurde. Fehler sind harmlos.
+  if [ -z "$ZROK_NAME" ] || ! command -v zrok2 >/dev/null 2>&1; then
+    return 0
+  fi
+  if zrok2 delete share "public:$ZROK_NAME" >/dev/null 2>&1; then
+    echo "[$(date '+%d.%m.%Y %H:%M:%S')] Alter Tunnel für public:$ZROK_NAME wurde freigegeben."
+  fi
+}
+
 supervise_loop() {
   # Läuft im Hintergrund und startet zrok2 nach einem Absturz neu.
   if ! command -v zrok2 >/dev/null 2>&1; then
     echo "[$(date '+%d.%m.%Y %H:%M:%S')] zrok2 wurde nicht gefunden."
     exit 1
   fi
-  local child="" watchdog=""
+  local child="" watchdog="" pause=5 started_at finished_at ran
   trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; fi; if [ -n "$watchdog" ]; then kill "$watchdog" 2>/dev/null || true; fi; rm -f "$TUNNEL_CHILD_PID_FILE" "$TUNNEL_WATCH_PID_FILE"; exit 0' TERM INT
   echo "[$(date '+%d.%m.%Y %H:%M:%S')] Wächter aktiv: prüft $(public_base_url) alle ${WATCHDOG_INTERVAL} Sekunden."
   while true; do
+    release_share_name
     echo "[$(date '+%d.%m.%Y %H:%M:%S')] Starte zrok2 für public:$ZROK_NAME ..."
+    started_at="$(date +%s)"
     zrok2 share public --headless "$KLEEBLATT_TUNNEL_TARGET" -n "public:$ZROK_NAME" &
     child=$!
     echo "$child" > "$TUNNEL_CHILD_PID_FILE"
@@ -303,13 +316,24 @@ supervise_loop() {
     watchdog=$!
     echo "$watchdog" > "$TUNNEL_WATCH_PID_FILE"
     wait "$child" 2>/dev/null || true
+    finished_at="$(date +%s)"
+    ran=$((finished_at - started_at))
     child=""
     kill "$watchdog" 2>/dev/null || true
     wait "$watchdog" 2>/dev/null || true
     rm -f "$TUNNEL_WATCH_PID_FILE"
     watchdog=""
-    echo "[$(date '+%d.%m.%Y %H:%M:%S')] zrok2 wurde beendet. Neuer Versuch in 5 Sekunden ..."
-    sleep 5
+    if [ "$ran" -ge 60 ]; then
+      pause=5
+    fi
+    echo "[$(date '+%d.%m.%Y %H:%M:%S')] zrok2 wurde beendet. Neuer Versuch in $pause Sekunden ..."
+    sleep "$pause"
+    if [ "$ran" -lt 60 ]; then
+      pause=$((pause * 2))
+      if [ "$pause" -gt 60 ]; then
+        pause=60
+      fi
+    fi
   done
 }
 
