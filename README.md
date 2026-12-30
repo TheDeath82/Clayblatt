@@ -19,6 +19,8 @@ HTTPS-Adresse darauf zu.
   und Wiederherstellen direkt in den Einstellungen.
 - **Wandmodus für die Küchenwand:** große Uhr, „Heute“ und „Morgen“ auf einen Blick,
   nachts gedimmt, Wechsel auf den neuen Tag um Mitternacht.
+- **Drei Farbschemata:** Hellblau (Standard), Salmon und Rose – pro Gerät in den
+  Einstellungen wählbar, auch im Wandmodus.
 - **Offline lesen:** die zuletzt geladenen Monate bleiben ohne Verbindung sichtbar
   (nur lesen); sobald die Verbindung zurück ist, aktualisiert sich die App.
 - **Komfort beim Eintragen:** Hinweis bei zeitlichen Überschneidungen, Vorschläge für
@@ -251,8 +253,12 @@ Kalender** bei den Abo-Links (dort ggf. `127.0.0.1` durch die WLAN-Adresse erset
   zugeordneten Person eingefärbt. Personen lassen sich unter **Einstellungen →
   Personen** hinzufügen, umbenennen, umfärben und entfernen. Beim Entfernen bleiben
   Termine erhalten und verlieren nur die Zuordnung.
-- **Einstellungen:** Familienname und Bundesland ändern, Familienpasswort ändern,
-  Gerät abmelden, App-Installation und Kalender-Abos.
+- **Einstellungen:** Familienname und Bundesland ändern, Farbschema wählen,
+  Familienpasswort ändern, Gerät abmelden, App-Installation und Kalender-Abos.
+- **Farbschema:** Unter **Einstellungen → Aussehen** wählt jedes Gerät sein eigenes
+  Farbschema: **Hellblau** (Standard), **Salmon** oder **Rose**. Die Auswahl wird nur
+  auf diesem Gerät gespeichert und gilt auch im Wandmodus. Jedes Handy und Tablet
+  kann eine andere Farbe verwenden.
 - **Automatisch aktuell:** Der Kalender lädt alle 60 Sekunden neu, wenn er sichtbar
   ist, außerdem beim Zurückkehren in den Tab. Einträge von Handys erscheinen so
   automatisch auf dem Küchentablet.
@@ -685,7 +691,7 @@ kleeblatt/
   ical.py                 iCalendar-Export (RFC 5545)
   web.py                  HTTP-Server, JSON-API, iCal-Feed, statische Dateien
 static/
-  index.html, styles.css, app.js   Oberfläche (ohne Framework/Build)
+  index.html, theme.js, styles.css, themes.css, app.js   Oberfläche (ohne Framework/Build)
   sw.js, manifest.webmanifest      PWA-Hülle und App-Manifest
   icons/                           App-Icons
 scripts/
