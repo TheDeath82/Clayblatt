@@ -19,8 +19,9 @@ HTTPS-Adresse darauf zu.
   und Wiederherstellen direkt in den Einstellungen.
 - **Wandmodus für die Küchenwand:** große Uhr, „Heute“ und „Morgen“ auf einen Blick,
   nachts gedimmt, Wechsel auf den neuen Tag um Mitternacht.
-- **Drei Farbschemata:** Hellblau (Standard), Salmon und Rose – pro Gerät in den
-  Einstellungen wählbar, auch im Wandmodus.
+- **Drei Farbschemata und eigene Farbe:** Hellblau (Standard), Salmon und Rose
+  sowie eine eigene Hauptfarbe – pro Gerät in den Einstellungen wählbar, auch im
+  Wandmodus.
 - **Offline lesen:** die zuletzt geladenen Monate bleiben ohne Verbindung sichtbar
   (nur lesen); sobald die Verbindung zurück ist, aktualisiert sich die App.
 - **Komfort beim Eintragen:** Hinweis bei zeitlichen Überschneidungen, Vorschläge für
@@ -256,9 +257,12 @@ Kalender** bei den Abo-Links (dort ggf. `127.0.0.1` durch die WLAN-Adresse erset
 - **Einstellungen:** Familienname und Bundesland ändern, Farbschema wählen,
   Familienpasswort ändern, Gerät abmelden, App-Installation und Kalender-Abos.
 - **Farbschema:** Unter **Einstellungen → Aussehen** wählt jedes Gerät sein eigenes
-  Farbschema: **Hellblau** (Standard), **Salmon** oder **Rose**. Die Auswahl wird nur
-  auf diesem Gerät gespeichert und gilt auch im Wandmodus. Jedes Handy und Tablet
-  kann eine andere Farbe verwenden.
+  Farbschema: **Hellblau** (Standard), **Salmon**, **Rose** oder eine **eigene
+  Hauptfarbe**. Bei eigener Hauptfarbe berechnet Kleeblatt Hell, Akzent und Dunkel
+  automatisch nach HSB-Regeln: Akzent mit Farbton − 137,5° und Helligkeit 95 %,
+  Hell mit Sättigung × 0,382 und Helligkeit 100 %, Dunkel mit Helligkeit × 0,382.
+  Die Auswahl wird nur auf diesem Gerät gespeichert und gilt auch im Wandmodus.
+  Jedes Handy und Tablet kann eine andere Farbe verwenden.
 - **Automatisch aktuell:** Der Kalender lädt alle 60 Sekunden neu, wenn er sichtbar
   ist, außerdem beim Zurückkehren in den Tab. Einträge von Handys erscheinen so
   automatisch auf dem Küchentablet.
