@@ -1,0 +1,43 @@
+name: README aktualisieren
+
+on: push
+
+permissions:
+  contents: write
+
+jobs:
+  readme:
+    if: "!contains(github.event.head_commit.message, 'README aktualisieren')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: README anpassen
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('README.md')
+          s = p.read_text(encoding='utf-8')
+          reps = [
+              ("- **Wandmodus für die Küchenwand:** große Uhr, „Heute“ und „Morgen“ auf einen Blick,\n  nachts gedimmt, Wechsel auf den neuen Tag um Mitternacht.\n- **Offline lesen:**",
+               "- **Wandmodus für die Küchenwand:** große Uhr, „Heute“ und „Morgen“ auf einen Blick,\n  nachts gedimmt, Wechsel auf den neuen Tag um Mitternacht.\n- **Drei Farbschemata:** Hellblau (Standard), Salmon und Rose – pro Gerät in den\n  Einstellungen wählbar, auch im Wandmodus.\n- **Offline lesen:**"),
+              ("- **Einstellungen:** Familienname und Bundesland ändern, Familienpasswort ändern,\n  Gerät abmelden, App-Installation und Kalender-Abos.\n",
+               "- **Einstellungen:** Familienname und Bundesland ändern, Farbschema wählen,\n  Familienpasswort ändern, Gerät abmelden, App-Installation und Kalender-Abos.\n- **Farbschema:** Unter **Einstellungen → Aussehen** wählt jedes Gerät sein eigenes\n  Farbschema: **Hellblau** (Standard), **Salmon** oder **Rose**. Die Auswahl wird nur\n  auf diesem Gerät gespeichert und gilt auch im Wandmodus. Jedes Handy und Tablet\n  kann eine andere Farbe verwenden.\n"),
+              ("  index.html, styles.css, app.js   Oberfläche (ohne Framework/Build)\n",
+               "  index.html, theme.js, styles.css, themes.css, app.js   Oberfläche (ohne Framework/Build)\n"),
+          ]
+          for old, new in reps:
+              assert s.count(old) == 1, old[:40]
+              s = s.replace(old, new)
+          p.write_text(s, encoding='utf-8')
+          PY
+      - name: README committen
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if git diff --cached --quiet; then
+            echo "Keine Änderungen"
+            exit 0
+          fi
+          git commit -m "README aktualisieren"
+          git push
