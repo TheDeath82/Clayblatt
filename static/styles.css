@@ -769,6 +769,123 @@ textarea:focus-visible {
   color: #2b5c45;
 }
 
+/* Live-Anzeige und Kalender-Abos in den Einstellungen */
+
+.live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: #e9f3ec;
+  color: #2b5c45;
+  white-space: nowrap;
+}
+
+.live-status .live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3d8a63;
+}
+
+.live-status.is-offline {
+  background: #fdf1e2;
+  color: #7a4a1d;
+}
+
+.live-status.is-offline .live-dot {
+  background: #c07a32;
+}
+
+.settings-import-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.settings-import-row .ics-file-input {
+  flex: 1 1 220px;
+  width: auto;
+  padding: 7px 9px;
+}
+
+.sub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.sub-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  padding: 9px 11px;
+}
+
+.sub-row.has-error {
+  border-color: #f3c7bb;
+  background: #fdf7f5;
+}
+
+.sub-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sub-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.sub-url {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.sub-meta {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  margin-top: 4px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sub-actions {
+  display: flex;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.sub-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.sub-add-row .input {
+  flex: 1 1 180px;
+  width: auto;
+}
+
+@media (max-width: 700px) {
+  .live-status {
+    padding: 4px 7px;
+    font-size: 10px;
+  }
+}
+
 .segmented {
   display: flex;
   background: var(--cream);

@@ -32,6 +32,11 @@ PANTRY_RE = re.compile(r"^/api/pantry/(\d+)$")
 CONTACT_RE = re.compile(r"^/api/contacts/(\d+)$")
 PICKUP_RE = re.compile(r"^/api/pickups/(\d+)$")
 OFF_PRODUCT_RE = re.compile(r"^/api/off/product/([^/]+)$")
+NOTE_RE = re.compile(r"^/api/notes/(\d+)$")
+REMINDER_KEY_RE = re.compile(
+    r"^(?:event:\d+:\d{4}-\d{2}-\d{2}:(?:\d{2}:\d{2})?|task:\d+:\d{4}-\d{2}-\d{2})$"
+)
+SUGGESTION_SHOP_RE = re.compile(r"^/api/kitchen/suggestions/(\d+)/to-shopping$")
 
 PREFIXES = (
     "/api/shopping",
@@ -45,6 +50,8 @@ PREFIXES = (
     "/api/pickups",
     "/api/family",
     "/api/reminders",
+    "/api/notes",
+    "/api/search",
     "/api/off",
 )
 
@@ -56,7 +63,7 @@ OFF_FIELDS = (
     "product_name,product_name_de,brands,quantity,nutriscore_grade,nova_group,"
     "allergens_tags,ingredients_text_de,ingredients_text"
 )
-OFF_UA = "Kleeblatt-Familienmanager/1.2 (self-hosted)"
+OFF_UA = "Kleeblatt-Familienmanager/1.3 (self-hosted)"
 ALLERGEN_LABELS = {
     "milk": "Milch",
     "nuts": "Schalenfrüchte",
@@ -568,7 +575,7 @@ def _validate_task_payload(conn, data):
 def _create_task(conn, data):
     fields = _validate_task_payload(conn, data)
     now = _now_iso()
-    conn.execute(
+    cursor = conn.execute(
         "INSERT INTO tasks (title, note, member_id, due_date, repeat_unit, repeat_every, "
         "reminder_time, remind_day_before, category, done, created_at, updated_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
@@ -587,6 +594,7 @@ def _create_task(conn, data):
         ),
     )
     conn.commit()
+    return cursor.lastrowid
 
 
 def _update_task(conn, task_id, data):
@@ -1013,6 +1021,8 @@ def build_today(conn, day_iso, events):
         "shopping": _shopping_summary(conn),
         "pickups": [_serialize_pickup(row) for row in pickup_rows],
         "pantryExpiring": [_serialize_pantry(row) for row in pantry_rows],
+        "notes": _notes_payload(conn)["notes"],
+        "reminders": notify.visible_reminders(conn, datetime.now()),
     }
 
 
@@ -1123,17 +1133,470 @@ def _off_product(conn, barcode):
 
 
 # ---------------------------------------------------------------------------
+# Familien-Pinnwand
+# ---------------------------------------------------------------------------
+
+
+def _serialize_note(row):
+    return {
+        "id": row["id"],
+        "text": row["text"],
+        "authorId": row["author_id"],
+        "authorName": row["author_name"] or "",
+        "authorColor": row["author_color"] or "",
+        "targetId": row["target_id"],
+        "targetName": row["target_name"] or "",
+        "targetColor": row["target_color"] or "",
+        "createdAt": row["created_at"],
+        "seenAt": row["seen_at"],
+        "doneAt": row["done_at"],
+    }
+
+
+def _notes_payload(conn):
+    rows = conn.execute(
+        "SELECT n.*, a.name AS author_name, a.color AS author_color, "
+        "t.name AS target_name, t.color AS target_color FROM notes n "
+        "LEFT JOIN members a ON a.id = n.author_id "
+        "LEFT JOIN members t ON t.id = n.target_id "
+        "WHERE n.done_at IS NULL "
+        "ORDER BY CASE WHEN n.seen_at IS NULL THEN 0 ELSE 1 END, n.created_at DESC, n.id DESC "
+        "LIMIT 50"
+    ).fetchall()
+    return {"notes": [_serialize_note(row) for row in rows]}
+
+
+def _create_note(conn, data):
+    text = _text(data.get("text"), "Notiz", 300, required=True)
+    author_id = _member_id(conn, data.get("authorId"))
+    target_id = _member_id(conn, data.get("targetId"))
+    conn.execute(
+        "INSERT INTO notes (text, author_id, target_id, created_at) VALUES (?, ?, ?, ?)",
+        (text, author_id, target_id, _now_iso()),
+    )
+    conn.commit()
+
+
+def _update_note(conn, note_id, data):
+    _one(conn, "SELECT id FROM notes WHERE id = ?", (note_id,), "Notiz nicht gefunden.")
+    if "seen" not in data and "done" not in data:
+        raise ApiError(400, "Es gibt nichts zu speichern.")
+    now = _now_iso()
+    if "seen" in data:
+        seen = _bool(data.get("seen"), "Gesehen")
+        conn.execute(
+            "UPDATE notes SET seen_at = ?, seen_by = ? WHERE id = ?",
+            (now if seen else None, None, note_id),
+        )
+    if "done" in data:
+        done = _bool(data.get("done"), "Erledigt")
+        conn.execute(
+            "UPDATE notes SET done_at = ?, done_by = ? WHERE id = ?",
+            (now if done else None, None, note_id),
+        )
+    conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Wochenansicht und globale Suche
+# ---------------------------------------------------------------------------
+
+
+def build_week(conn, start_iso, end_iso, events):
+    """Kombiniert Termine, Essen, Abholung und offene Aufgaben einer Woche."""
+    start = recurrence.parse_date(start_iso)
+    end = recurrence.parse_date(end_iso)
+    plan_rows = _plan_rows(conn, start_iso, end_iso)
+    pickup_rows = conn.execute("SELECT * FROM pickups ORDER BY weekday, time, id").fetchall()
+    task_rows = conn.execute(
+        "SELECT t.*, m.name AS member_name, m.color AS member_color FROM tasks t "
+        "LEFT JOIN members m ON m.id = t.member_id "
+        "WHERE t.done = 0 AND t.due_date IS NOT NULL AND t.due_date <= ? "
+        "ORDER BY t.due_date ASC, t.title COLLATE NOCASE ASC, t.id ASC",
+        (end_iso,),
+    ).fetchall()
+    tasks = []
+    for row in task_rows:
+        task = _serialize_task(row)
+        task["memberName"] = row["member_name"] or ""
+        task["memberColor"] = row["member_color"] or ""
+        tasks.append(task)
+    days = []
+    for offset in range(((end - start).days) + 1):
+        day = start + timedelta(days=offset)
+        day_iso = day.isoformat()
+        days.append(
+            {
+                "date": day_iso,
+                "weekday": day.weekday(),
+                "plan": [entry for entry in plan_rows if entry["date"] == day_iso],
+                "pickups": [
+                    _serialize_pickup(row)
+                    for row in pickup_rows
+                    if row["weekday"] == day.weekday()
+                ],
+            }
+        )
+    return {
+        "start": start_iso,
+        "end": end_iso,
+        "days": days,
+        "tasks": tasks,
+        "events": events,
+    }
+
+
+def _matches(query_key, *values):
+    for value in values:
+        if value and query_key in str(value).casefold():
+            return True
+    return False
+
+
+def _search_hit(scope, item_id, title, subtitle, section, tab="", date_value="", extra=None):
+    hit = {
+        "scope": scope,
+        "id": item_id,
+        "title": title,
+        "subtitle": subtitle,
+        "section": section,
+        "tab": tab,
+        "date": date_value,
+    }
+    if extra:
+        hit.update(extra)
+    return hit
+
+
+def search_all(conn, query_text, scope="", member_id=None):
+    """Durchsucht Termine, Einkauf, Aufgaben, Küche, Vorrat, Familie und Pinnwand."""
+    query_text = _text(query_text, "Suchbegriff", 100)
+    query_key = query_text.casefold()
+    if not query_key:
+        return {"query": "", "groups": [], "total": 0}
+    if scope not in ("", "all", "events", "tasks", "shopping", "kitchen", "pantry", "family", "notes"):
+        raise ApiError(400, "Unbekannter Suchbereich.")
+    wanted = [scope] if scope and scope != "all" else [
+        "events", "tasks", "shopping", "kitchen", "pantry", "family", "notes"
+    ]
+    person = None
+    person_name = ""
+    if member_id not in (None, ""):
+        if isinstance(member_id, bool) or not isinstance(member_id, int) or member_id < 1:
+            raise ApiError(400, "Die gewählte Person ist ungültig.")
+        row = conn.execute("SELECT id, name FROM members WHERE id = ?", (member_id,)).fetchone()
+        if not row:
+            raise ApiError(400, "Die gewählte Person existiert nicht mehr.")
+        person = row["id"]
+        person_name = row["name"]
+    limit = 8
+    groups = []
+
+    def add_group(key, label, items):
+        if items:
+            groups.append({"key": key, "label": label, "items": items[:limit]})
+
+    if "events" in wanted:
+        member_names = {row["id"]: row["name"] for row in conn.execute("SELECT id, name FROM members")}
+        member_ids_by_event = {}
+        for link in conn.execute("SELECT event_id, member_id FROM event_members"):
+            member_ids_by_event.setdefault(link["event_id"], []).append(link["member_id"])
+        items = []
+        for row in conn.execute("SELECT * FROM events ORDER BY start_date DESC, id DESC").fetchall():
+            member_ids = member_ids_by_event.get(row["id"], [])
+            if person is not None and person not in member_ids:
+                continue
+            if not _matches(query_key, row["title"], row["description"], row["location"]):
+                continue
+            time_text = "ganztägig" if row["all_day"] else (row["start_time"] or "")
+            date_range = row["start_date"] if row["start_date"] == row["end_date"] else row["start_date"] + " – " + row["end_date"]
+            parts = [date_range, time_text]
+            if row["location"]:
+                parts.append(row["location"])
+            names = [member_names[mid] for mid in member_ids if mid in member_names]
+            if names:
+                parts.append(", ".join(names))
+            items.append(_search_hit(
+                "events", row["id"], row["title"], " · ".join(part for part in parts if part),
+                "calendar", date_value=row["start_date"], extra={"event": True}
+            ))
+        if person is None:
+            for row in conn.execute(
+                "SELECT e.*, s.name AS sub_name FROM external_events e "
+                "JOIN calendar_subscriptions s ON s.id = e.subscription_id "
+                "ORDER BY e.start_date DESC, e.id DESC"
+            ).fetchall():
+                if not _matches(query_key, row["title"], row["description"], row["location"]):
+                    continue
+                time_text = "ganztägig" if row["all_day"] else (row["start_time"] or "")
+                items.append(_search_hit(
+                    "events", -row["id"], row["title"],
+                    " · ".join(part for part in (row["start_date"], time_text, row["sub_name"]) if part),
+                    "calendar", date_value=row["start_date"], extra={"event": True, "readOnly": True}
+                ))
+        add_group("events", "Termine", items)
+
+    if "tasks" in wanted:
+        items = []
+        for row in conn.execute(
+            "SELECT t.*, m.name AS member_name FROM tasks t LEFT JOIN members m ON m.id = t.member_id "
+            "ORDER BY t.done ASC, t.due_date DESC, t.id DESC"
+        ).fetchall():
+            if person is not None and row["member_id"] != person:
+                continue
+            if not _matches(query_key, row["title"], row["note"]):
+                continue
+            parts = ["Müllabfuhr" if row["category"] == "trash" else "Aufgabe"]
+            if row["due_date"]:
+                parts.append("fällig " + row["due_date"])
+            if row["member_name"]:
+                parts.append(row["member_name"])
+            if row["done"]:
+                parts.append("erledigt")
+            items.append(_search_hit("tasks", row["id"], row["title"], " · ".join(parts), "tasks"))
+        add_group("tasks", "Aufgaben & Müll", items)
+
+    if "shopping" in wanted:
+        list_names = {row["id"]: row["name"] for row in conn.execute("SELECT id, name FROM shopping_lists")}
+        items = []
+        for row in conn.execute("SELECT * FROM shopping_items ORDER BY checked ASC, id DESC").fetchall():
+            if person is not None and (row["created_by"] or "").casefold() != person_name.casefold():
+                continue
+            if not _matches(query_key, row["name"], row["note"], row["price_note"], row["created_by"]):
+                continue
+            parts = [list_names.get(row["list_id"], "Liste")]
+            if row["quantity"]:
+                parts.append(row["quantity"])
+            if row["checked"]:
+                parts.append("erledigt")
+            items.append(_search_hit("shopping", row["id"], row["name"], " · ".join(parts), "shopping"))
+        add_group("shopping", "Einkauf", items)
+
+    if "kitchen" in wanted and person is None:
+        recipes = _all_recipes(conn)
+        items = []
+        for recipe in recipes:
+            ingredient_names = [ingredient["name"] for ingredient in recipe["ingredients"]]
+            if not _matches(query_key, recipe["title"], recipe["note"], *ingredient_names):
+                continue
+            parts = ["Rezept"]
+            if recipe["servings"]:
+                parts.append("für " + recipe["servings"])
+            if ingredient_names:
+                parts.append(str(len(ingredient_names)) + " Zutaten")
+            items.append(_search_hit("kitchen", recipe["id"], recipe["title"], " · ".join(parts), "kitchen", tab="recipes"))
+        add_group("kitchen", "Rezepte", items)
+
+    if "pantry" in wanted and person is None:
+        items = []
+        for row in conn.execute("SELECT * FROM pantry_items ORDER BY name COLLATE NOCASE").fetchall():
+            if not _matches(query_key, row["name"], row["note"], row["location"]):
+                continue
+            parts = [row["location"] or "Vorrat"]
+            quantity = ((row["quantity"] or "") + " " + (row["unit"] or "")).strip()
+            if quantity:
+                parts.append(quantity)
+            if row["expires_on"]:
+                parts.append("bis " + row["expires_on"])
+            items.append(_search_hit("pantry", row["id"], row["name"], " · ".join(parts), "kitchen", tab="pantry"))
+        add_group("pantry", "Vorrat", items)
+
+    if "family" in wanted and person is None:
+        items = []
+        for row in conn.execute("SELECT * FROM contacts ORDER BY name COLLATE NOCASE").fetchall():
+            if not _matches(query_key, row["name"], row["role"], row["phone"], row["email"], row["note"]):
+                continue
+            parts = [row["role"], row["phone"], row["email"]]
+            if row["emergency"]:
+                parts.insert(0, "Notfallkontakt")
+            items.append(_search_hit("family", row["id"], row["name"], " · ".join(part for part in parts if part), "family", tab="contacts"))
+        for row in conn.execute("SELECT * FROM pickups ORDER BY weekday, time").fetchall():
+            if not _matches(query_key, row["child"], row["person"], row["note"]):
+                continue
+            parts = [WEEKDAY_NAMES[row["weekday"]], row["time"] or "", row["person"]]
+            if row["child"]:
+                parts.append("holt " + row["child"] + " ab")
+            items.append(_search_hit("family", row["id"], row["person"], " · ".join(part for part in parts if part), "family", tab="pickups"))
+        add_group("family", "Familie", items)
+
+    if "notes" in wanted:
+        items = []
+        for row in conn.execute(
+            "SELECT n.*, a.name AS author_name, t.name AS target_name FROM notes n "
+            "LEFT JOIN members a ON a.id = n.author_id "
+            "LEFT JOIN members t ON t.id = n.target_id "
+            "ORDER BY n.created_at DESC, n.id DESC"
+        ).fetchall():
+            if person is not None and row["author_id"] != person and row["target_id"] != person:
+                continue
+            if not _matches(query_key, row["text"], row["author_name"], row["target_name"]):
+                continue
+            parts = []
+            if row["author_name"]:
+                parts.append("von " + row["author_name"])
+            if row["target_name"]:
+                parts.append("für " + row["target_name"])
+            if row["done_at"]:
+                parts.append("erledigt")
+            items.append(_search_hit("notes", row["id"], row["text"], " · ".join(parts), "heute"))
+        add_group("notes", "Pinnwand", items)
+
+    total = sum(len(group["items"]) for group in groups)
+    return {"query": query_text, "groups": groups, "total": total}
+
+
+WEEKDAY_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+
+# ---------------------------------------------------------------------------
+# Kochen mit dem Vorrat
+# ---------------------------------------------------------------------------
+
+
+def _stem_food(word):
+    if len(word) >= 4:
+        for suffix in ("ern", "en", "er", "em", "es", "e", "n", "s"):
+            if word.endswith(suffix) and len(word) - len(suffix) >= 2:
+                return word[: -len(suffix)]
+    return word
+
+
+def _food_key(value):
+    text = str(value or "").casefold()
+    for old, new in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.replace(old, new)
+    text = re.sub(r"\([^)]*\)", " ", text)
+    text = re.sub(r"[^a-z0-9]+", " ", text).strip()
+    return " ".join(_stem_food(token) for token in text.split())
+
+
+def _food_matches(left, right):
+    raw_left = re.sub(r"[^a-z0-9]+", " ", str(left or "").casefold()).strip()
+    raw_right = re.sub(r"[^a-z0-9]+", " ", str(right or "").casefold()).strip()
+    if not raw_left or not raw_right:
+        return False
+    if raw_left == raw_right:
+        return True
+    key_left = _food_key(left)
+    key_right = _food_key(right)
+    if not key_left or not key_right:
+        return False
+    if key_left == key_right:
+        return True
+    tokens_left = set(key_left.split())
+    tokens_right = set(key_right.split())
+    if tokens_left and tokens_right and (tokens_left <= tokens_right or tokens_right <= tokens_left):
+        if min(len(token) for token in tokens_left | tokens_right) >= 3:
+            return True
+    if min(len(key_left), len(key_right)) >= 4:
+        if key_left.startswith(key_right) or key_right.startswith(key_left):
+            return True
+        if key_left.endswith(key_right) or key_right.endswith(key_left):
+            return True
+    return False
+
+
+def _recipe_suggestion(recipe, pantry_rows, today):
+    ingredients = recipe.get("ingredients") or []
+    if not ingredients:
+        return None
+    have_names = []
+    missing = []
+    expiring = {}
+    matched_ids = set()
+    for ingredient in ingredients:
+        matched = []
+        for item in pantry_rows:
+            if _food_matches(ingredient["name"], item["name"]):
+                matched.append(item)
+        if matched:
+            have_names.append(ingredient["name"])
+            for item in matched:
+                matched_ids.add(item["id"])
+                if item["expires_on"]:
+                    try:
+                        expiry = recurrence.parse_date(item["expires_on"])
+                    except ValueError:
+                        continue
+                    if (expiry - today).days <= 7:
+                        expiring[item["id"]] = {
+                            "name": item["name"],
+                            "expiresOn": item["expires_on"],
+                            "ingredient": ingredient["name"],
+                        }
+        else:
+            missing.append({
+                "name": ingredient["name"],
+                "quantity": ingredient.get("quantity") or "",
+                "unit": ingredient.get("unit") or "",
+            })
+    total = len(ingredients)
+    percent = int(round(100.0 * len(have_names) / total)) if total else 0
+    return {
+        "recipeId": recipe["id"],
+        "title": recipe["title"],
+        "url": recipe["url"],
+        "servings": recipe["servings"],
+        "note": recipe["note"],
+        "matchPercent": percent,
+        "haveCount": len(have_names),
+        "totalCount": total,
+        "have": have_names,
+        "missing": missing,
+        "expiring": sorted(expiring.values(), key=lambda item: (item["expiresOn"], item["name"])),
+        "canCook": len(missing) == 0,
+    }
+
+
+def cook_suggestions(conn):
+    pantry_rows = [dict(row) for row in conn.execute("SELECT * FROM pantry_items").fetchall()]
+    today = datetime.now().date()
+    suggestions = []
+    for recipe in _all_recipes(conn):
+        suggestion = _recipe_suggestion(recipe, pantry_rows, today)
+        if suggestion is not None:
+            suggestions.append(suggestion)
+    suggestions.sort(
+        key=lambda item: (
+            -(item["matchPercent"] / 100.0 + 0.12 * len(item["expiring"])),
+            -len(item["expiring"]),
+            item["title"].casefold(),
+        )
+    )
+    expiring_count = sum(
+        1
+        for item in pantry_rows
+        if item["expires_on"]
+        and 0 <= (recurrence.parse_date(item["expires_on"]) - today).days <= 7
+    )
+    return {
+        "suggestions": suggestions,
+        "pantryCount": len(pantry_rows),
+        "expiringCount": expiring_count,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Erinnerungen (ntfy-Einstellungen)
 # ---------------------------------------------------------------------------
 
 
 def _reminders_payload(conn):
     settings = notify.settings_from_db(conn)
+    member_topics = [
+        {"id": row["id"], "name": row["name"], "topic": row["ntfy_topic"] or ""}
+        for row in conn.execute("SELECT id, name, ntfy_topic FROM members ORDER BY id").fetchall()
+    ]
     return {
         "url": settings["url"],
         "topic": settings["topic"],
         "hasToken": bool(settings.get("token")),
         "enabled": bool(settings["url"] and settings["topic"]),
+        "memberTopics": member_topics,
+        "lastError": notify.meta_get(conn, "last_error"),
+        "lastErrorAt": notify.meta_get(conn, "last_error_at"),
+        "lastOk": notify.meta_get(conn, "last_ok"),
+        "lastCheck": notify.meta_get(conn, "last_check"),
     }
 
 
@@ -1144,6 +1607,22 @@ def _update_reminders(conn, data):
     topic = _text(data.get("topic"), "ntfy-Thema", 64)
     if not TOPIC_RE.match(topic):
         raise ApiError(400, "Das Thema darf nur Buchstaben, Zahlen, Bindestrich und Unterstrich enthalten.")
+    member_topics = None
+    if "memberTopics" in data:
+        raw_topics = data.get("memberTopics")
+        if not isinstance(raw_topics, list):
+            raise ApiError(400, "Die Personenthemen sind ungültig.")
+        member_topics = {}
+        for entry in raw_topics:
+            if not isinstance(entry, dict):
+                raise ApiError(400, "Die Personenthemen sind ungültig.")
+            member_id = _member_id(conn, entry.get("memberId"))
+            if member_id is None:
+                raise ApiError(400, "Die Personenthemen sind ungültig.")
+            extra_topic = _text(entry.get("topic"), "Personenthema", 64)
+            if not TOPIC_RE.match(extra_topic):
+                raise ApiError(400, "Ein Personenthema enthält ungültige Zeichen.")
+            member_topics[member_id] = extra_topic
     with conn:
         db.set_setting(conn, "ntfy_url", url.rstrip("/"))
         db.set_setting(conn, "ntfy_topic", topic)
@@ -1151,7 +1630,47 @@ def _update_reminders(conn, data):
             db.set_setting(conn, "ntfy_token", "")
         elif isinstance(data.get("token"), str) and data.get("token").strip():
             db.set_setting(conn, "ntfy_token", data.get("token").strip())
+        if member_topics is not None:
+            for member_id, extra_topic in member_topics.items():
+                conn.execute(
+                    "UPDATE members SET ntfy_topic = ? WHERE id = ?",
+                    (extra_topic, member_id),
+                )
     return _reminders_payload(conn)
+
+
+def _reminder_action(conn, data):
+    key = _text(data.get("key"), "Erinnerung", 120, required=True)
+    if not REMINDER_KEY_RE.match(key):
+        raise ApiError(400, "Die Erinnerung ist ungültig.")
+    action = data.get("action")
+    now = datetime.now()
+    now_iso = _now_iso()
+    if action == "snooze":
+        minutes = _int_value(data.get("minutes"), "Minuten", 1, 10080, 10)
+        until = (now + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S")
+        with conn:
+            conn.execute(
+                "INSERT INTO reminder_state (key, done, done_at, snooze_until, updated_at) "
+                "VALUES (?, 0, NULL, ?, ?) ON CONFLICT(key) DO UPDATE SET done = 0, "
+                "done_at = NULL, snooze_until = excluded.snooze_until, updated_at = excluded.updated_at",
+                (key, until, now_iso),
+            )
+            notify.reset_log(conn, key)
+        return {"ok": True, "snoozedUntil": until}
+    if action in ("done", "reopen"):
+        done = 1 if action == "done" else 0
+        with conn:
+            conn.execute(
+                "INSERT INTO reminder_state (key, done, done_at, snooze_until, updated_at) "
+                "VALUES (?, ?, ?, NULL, ?) ON CONFLICT(key) DO UPDATE SET done = excluded.done, "
+                "done_at = excluded.done_at, updated_at = excluded.updated_at",
+                (key, done, now_iso if done else None, now_iso),
+            )
+            if action == "reopen":
+                notify.reset_log(conn, key)
+        return {"ok": True}
+    raise ApiError(400, "Unbekannte Erinnerungs-Aktion.")
 
 
 # ---------------------------------------------------------------------------
@@ -1278,8 +1797,10 @@ def handle_api(conn, method, path, query, read_json):
         if method == "GET":
             return 200, _tasks_payload(conn)
         if method == "POST":
-            _create_task(conn, read_json())
-            return 201, _tasks_payload(conn)
+            task_id = _create_task(conn, read_json())
+            payload = _tasks_payload(conn)
+            payload["id"] = task_id
+            return 201, payload
         raise ApiError(405, "Methode nicht erlaubt.")
     match = TASK_TOGGLE_RE.match(path)
     if match and method == "POST":
@@ -1314,6 +1835,54 @@ def handle_api(conn, method, path, query, read_json):
                 raise ApiError(400, "Der Zeitraum ist zu lang (höchstens 3 Monate).")
             return 200, _kitchen_payload(conn, start_date.isoformat(), end_date.isoformat())
         return 200, _kitchen_payload(conn)
+    if path == "/api/kitchen/suggestions" and method == "GET":
+        return 200, cook_suggestions(conn)
+    match = SUGGESTION_SHOP_RE.match(path)
+    if match and method == "POST":
+        recipe_id = int(match.group(1))
+        recipe = _recipe_by_id(conn, recipe_id)
+        if recipe is None:
+            raise ApiError(404, "Rezept nicht gefunden.")
+        data = read_json()
+        list_id = _require_list(conn, data.get("listId"))
+        suggestion = _recipe_suggestion(
+            recipe,
+            [dict(row) for row in conn.execute("SELECT * FROM pantry_items").fetchall()],
+            datetime.now().date(),
+        )
+        missing = suggestion["missing"] if suggestion else []
+        now = _now_iso()
+        listed = {
+            row["name"].strip().casefold()
+            for row in conn.execute(
+                "SELECT name FROM shopping_items WHERE list_id = ? AND checked = 0",
+                (list_id,),
+            ).fetchall()
+        }
+        added = 0
+        already = 0
+        for ingredient in missing:
+            key = ingredient["name"].strip().casefold()
+            if key in listed:
+                already += 1
+                continue
+            _ingredient_to_shopping(
+                conn,
+                list_id,
+                ingredient["name"],
+                ingredient["quantity"],
+                ingredient["unit"],
+                now,
+            )
+            listed.add(key)
+            added += 1
+        if added:
+            conn.commit()
+        return 200, {
+            "added": added,
+            "alreadyListed": already,
+            "missing": [item["name"] for item in missing],
+        }
     if path == "/api/recipes" and method == "POST":
         recipe_id = _save_recipe(conn, None, read_json())
         return 201, {"recipe": _recipe_by_id(conn, recipe_id)}
@@ -1575,6 +2144,40 @@ def handle_api(conn, method, path, query, read_json):
             return 200, _family_payload(conn)
         raise ApiError(405, "Methode nicht erlaubt.")
 
+    # -- Pinnwand -----------------------------------------------------------
+    if path == "/api/notes":
+        if method == "GET":
+            return 200, _notes_payload(conn)
+        if method == "POST":
+            _create_note(conn, read_json())
+            return 201, _notes_payload(conn)
+        raise ApiError(405, "Methode nicht erlaubt.")
+    match = NOTE_RE.match(path)
+    if match:
+        note_id = int(match.group(1))
+        if method == "PUT":
+            _update_note(conn, note_id, read_json())
+            return 200, _notes_payload(conn)
+        if method == "DELETE":
+            _one(conn, "SELECT id FROM notes WHERE id = ?", (note_id,), "Notiz nicht gefunden.")
+            conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+            conn.commit()
+            return 200, _notes_payload(conn)
+        raise ApiError(405, "Methode nicht erlaubt.")
+
+    # -- Globale Suche ------------------------------------------------------
+    if path == "/api/search" and method == "GET":
+        query_text = query.get("q", [""])[0]
+        scope = query.get("scope", [""])[0]
+        raw_member = query.get("memberId", [""])[0]
+        member_id = None
+        if raw_member not in ("", None):
+            try:
+                member_id = int(raw_member)
+            except (TypeError, ValueError):
+                raise ApiError(400, "Die gewählte Person ist ungültig.")
+        return 200, search_all(conn, query_text, scope, member_id)
+
     # -- Erinnerungen -------------------------------------------------------
     if path == "/api/reminders":
         if method == "GET":
@@ -1582,6 +2185,8 @@ def handle_api(conn, method, path, query, read_json):
         if method == "PUT":
             return 200, _update_reminders(conn, read_json())
         raise ApiError(405, "Methode nicht erlaubt.")
+    if path == "/api/reminders/actions" and method == "POST":
+        return 200, _reminder_action(conn, read_json())
     if path == "/api/reminders/test" and method == "POST":
         read_json()
         settings = notify.settings_from_db(conn)
@@ -1590,7 +2195,9 @@ def handle_api(conn, method, path, query, read_json):
         try:
             notify.send_test(settings["url"], settings["topic"], settings.get("token", ""))
         except notify.NotifyError as exc:
+            notify.record_error(conn, str(exc))
             raise ApiError(502, str(exc))
+        notify.record_success(conn)
         return 200, {"ok": True}
 
     # -- Open Food Facts ----------------------------------------------------

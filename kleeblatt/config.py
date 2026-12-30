@@ -1,7 +1,7 @@
 """Gemeinsame Konstanten für Kleeblatt."""
 
 APP_NAME = "Kleeblatt"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 STATES = {
     "BW": "Baden-Württemberg",

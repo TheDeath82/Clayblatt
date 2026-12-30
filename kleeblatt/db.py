@@ -205,6 +205,69 @@ CREATE TABLE IF NOT EXISTS off_cache (
     fetched_at TEXT NOT NULL,
     payload TEXT NOT NULL
 );
+
+-- Familien-Pinnwand
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL,
+    author_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+    target_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    seen_at TEXT,
+    seen_by INTEGER,
+    done_at TEXT,
+    done_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_notes_open ON notes(done_at, created_at);
+
+-- Erinnerungsstatus (erledigt, spaeter erinnern)
+CREATE TABLE IF NOT EXISTS reminder_state (
+    key TEXT PRIMARY KEY,
+    done INTEGER NOT NULL DEFAULT 0,
+    done_at TEXT,
+    snooze_until TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reminder_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Externe Kalender-Abos (nur lesend) und importierte Termine
+CREATE TABLE IF NOT EXISTS calendar_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_fetched_at TEXT,
+    last_error TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS external_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subscription_id INTEGER NOT NULL REFERENCES calendar_subscriptions(id) ON DELETE CASCADE,
+    uid TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    all_day INTEGER NOT NULL DEFAULT 0,
+    start_date TEXT NOT NULL,
+    start_time TEXT,
+    end_date TEXT NOT NULL,
+    end_time TEXT,
+    recurrence TEXT NOT NULL DEFAULT '',
+    recurrence_until TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_external_events_sub ON external_events(subscription_id);
+
+-- Zaehler fuer den Live-Abgleich zwischen Geraeten
+CREATE TABLE IF NOT EXISTS sync_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO sync_state (id, version) VALUES (1, 0);
 """
 
 # Spalten, die ältere Datenbanken noch nicht haben.
@@ -212,7 +275,35 @@ EVENT_MIGRATIONS = [
     ("reminder_minutes", "INTEGER"),
     ("recurrence", "TEXT NOT NULL DEFAULT ''"),
     ("recurrence_until", "TEXT"),
+    ("external_uid", "TEXT NOT NULL DEFAULT ''"),
 ]
+MEMBER_MIGRATIONS = [
+    ("ntfy_topic", "TEXT NOT NULL DEFAULT ''"),
+]
+
+# Aenderungen an diesen Tabellen erhoehen den Live-Abgleich-Zaehler.
+SYNC_TABLES = (
+    "settings",
+    "members",
+    "events",
+    "event_members",
+    "stores",
+    "shopping_lists",
+    "shopping_items",
+    "product_memory",
+    "tasks",
+    "task_log",
+    "recipes",
+    "recipe_ingredients",
+    "meal_plan",
+    "pantry_items",
+    "contacts",
+    "pickups",
+    "notes",
+    "reminder_state",
+    "calendar_subscriptions",
+    "external_events",
+)
 
 
 def connect():
@@ -225,10 +316,25 @@ def connect():
 
 
 def _migrate(conn):
-    columns = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
-    for name, declaration in EVENT_MIGRATIONS:
-        if name not in columns:
-            conn.execute("ALTER TABLE events ADD COLUMN {} {}".format(name, declaration))
+    for table, migrations in (
+        ("events", EVENT_MIGRATIONS),
+        ("members", MEMBER_MIGRATIONS),
+    ):
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info({})".format(table))}
+        for name, declaration in migrations:
+            if name not in columns:
+                conn.execute("ALTER TABLE {} ADD COLUMN {} {}".format(table, name, declaration))
+
+
+def _ensure_sync_triggers(conn):
+    for table in SYNC_TABLES:
+        for op, suffix in (("INSERT", "ai"), ("UPDATE", "au"), ("DELETE", "ad")):
+            conn.execute(
+                "CREATE TRIGGER IF NOT EXISTS trg_sync_{}_{} AFTER {} ON {} "
+                "BEGIN UPDATE sync_state SET version = version + 1 WHERE id = 1; END;".format(
+                    table, suffix, op, table
+                )
+            )
 
 
 def init_db():
@@ -237,9 +343,15 @@ def init_db():
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
         _migrate(conn)
+        _ensure_sync_triggers(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def get_sync_version(conn):
+    row = conn.execute("SELECT version FROM sync_state WHERE id = 1").fetchone()
+    return int(row["version"]) if row else 0
 
 
 def get_settings(conn):

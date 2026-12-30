@@ -17,7 +17,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import backup, db, family, holidays, ical, recurrence
+from . import backup, db, family, holidays, ical, ics, recurrence
 from .config import (
     APP_NAME,
     COLOR_LABELS,
@@ -33,7 +33,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 SESSION_COOKIE = "kleeblatt_session"
 SESSION_DAYS = 30
-MAX_BODY_BYTES = 64 * 1024
+MAX_BODY_BYTES = 2 * 1024 * 1024
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -41,6 +41,8 @@ MEMBER_PATH_RE = re.compile(r"^/api/members/(\d+)$")
 EVENT_PATH_RE = re.compile(r"^/api/events/(\d+)$")
 FEED_PATH_RE = re.compile(r"^/calendar/([A-Za-z0-9_-]+)\.ics$")
 BACKUP_PATH_RE = re.compile(r"^/api/backups/([A-Za-z0-9-]+\.db)$")
+CAL_SUB_RE = re.compile(r"^/api/calendar/subscriptions/(\d+)$")
+CAL_SUB_REFRESH_RE = re.compile(r"^/api/calendar/subscriptions/(\d+)/refresh$")
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -297,6 +299,7 @@ def _serialize_event(conn, row):
         "recurrence": row["recurrence"] or "",
         "recurrenceUntil": row["recurrence_until"],
         "memberIds": [r["member_id"] for r in ids],
+        "readOnly": False,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
     }
@@ -324,6 +327,7 @@ def _event_base(row):
         "recurrence": row["recurrence"] or "",
         "recurrenceUntil": row["recurrence_until"],
         "memberIds": [],
+        "readOnly": False,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
     }
@@ -359,8 +363,6 @@ def _list_events(conn, start=None, end=None):
         rows = conn.execute("SELECT * FROM events WHERE start_date <= ?", (end,)).fetchall()
     else:
         rows = conn.execute("SELECT * FROM events").fetchall()
-    if not rows:
-        return []
 
     expand = bool(start and end)
     range_start = recurrence.parse_date(start) if expand else None
@@ -368,8 +370,50 @@ def _list_events(conn, start=None, end=None):
     result = []
     for row in rows:
         base = _event_base(row)
-        if expand and base["recurrence"]:
+        if expand and base["recurrence"] in recurrence.EVENT_RECURRENCES:
             result.extend(recurrence.expand_event(base, range_start, range_end))
+        else:
+            result.append(base)
+
+    # Externe, schreibgeschuetzte Kalender-Abos nur lesend beimischen.
+    external_rows = conn.execute(
+        "SELECT e.*, s.name AS subscription_name FROM external_events e "
+        "JOIN calendar_subscriptions s ON s.id = e.subscription_id"
+    ).fetchall()
+    for row in external_rows:
+        base = {
+            "id": -row["id"],
+            "title": row["title"],
+            "description": row["description"] or "",
+            "location": row["location"] or "",
+            "allDay": bool(row["all_day"]),
+            "startDate": row["start_date"],
+            "startTime": row["start_time"],
+            "endDate": row["end_date"],
+            "endTime": row["end_time"],
+            "reminderMinutes": None,
+            "recurrence": row["recurrence"] or "",
+            "recurrenceUntil": row["recurrence_until"],
+            "memberIds": [],
+            "readOnly": True,
+            "source": row["subscription_name"],
+            "createdAt": "",
+            "updatedAt": row["updated_at"],
+        }
+        valid_rule = base["recurrence"] in recurrence.EVENT_RECURRENCES
+        if expand and valid_rule:
+            result.extend(recurrence.expand_event(base, range_start, range_end))
+        elif start and end:
+            if base["startDate"] <= end and base["endDate"] >= start:
+                result.append(base)
+        elif start:
+            if base["endDate"] >= start or (
+                valid_rule and (not base["recurrenceUntil"] or base["recurrenceUntil"] >= start)
+            ):
+                result.append(base)
+        elif end:
+            if base["startDate"] <= end:
+                result.append(base)
         else:
             result.append(base)
     result.sort(key=_event_sort_key)
@@ -556,11 +600,133 @@ def _create_session(conn, token=None):
 
 
 def _all_events_with_members(conn):
-    """Alle Termine inklusive Mitgliedsnamen für den iCal-Export."""
-    events = _list_events(conn)
+    """Alle eigenen Termine inklusive Mitgliedsnamen für den iCal-Export."""
+    events = [event for event in _list_events(conn) if not event.get("readOnly")]
     member_rows = conn.execute("SELECT id, name FROM members").fetchall()
     member_names = {row["id"]: row["name"] for row in member_rows}
     return events, member_names
+
+
+def _imported_event_fields(event):
+    return (
+        event["title"],
+        event["description"],
+        event["location"],
+        1 if event["allDay"] else 0,
+        event["startDate"],
+        event["startTime"],
+        event["endDate"],
+        event["endTime"],
+        event["reminderMinutes"],
+        event["recurrence"],
+        event["recurrenceUntil"],
+    )
+
+
+def _stored_import_fields(row):
+    return (
+        row["title"],
+        row["description"] or "",
+        row["location"] or "",
+        row["all_day"],
+        row["start_date"],
+        row["start_time"],
+        row["end_date"],
+        row["end_time"],
+        row["reminder_minutes"],
+        row["recurrence"] or "",
+        row["recurrence_until"],
+    )
+
+
+def _import_events(conn, events):
+    """Importiert VEVENTs und erkennt doppelte Termine."""
+    now = _iso_utc()
+    imported = updated = skipped = 0
+    rows = conn.execute("SELECT * FROM events").fetchall()
+    by_uid = {row["external_uid"]: row for row in rows if row["external_uid"]}
+    by_signature = {}
+    for row in rows:
+        signature = ics.import_signature(
+            {
+                "title": row["title"],
+                "startDate": row["start_date"],
+                "startTime": row["start_time"],
+                "endDate": row["end_date"],
+                "endTime": row["end_time"],
+            }
+        )
+        by_signature.setdefault(signature, row)
+    with conn:
+        for event in events:
+            uid = ics.external_uid(event)
+            signature = ics.import_signature(event)
+            fields = _imported_event_fields(event)
+            existing = by_uid.get(uid)
+            if existing is not None:
+                if _stored_import_fields(existing) == fields:
+                    skipped += 1
+                    continue
+                conn.execute(
+                    "UPDATE events SET title = ?, description = ?, location = ?, all_day = ?, "
+                    "start_date = ?, start_time = ?, end_date = ?, end_time = ?, "
+                    "reminder_minutes = ?, recurrence = ?, recurrence_until = ?, updated_at = ? "
+                    "WHERE id = ?",
+                    fields + (now, existing["id"]),
+                )
+                updated += 1
+                by_signature[signature] = existing
+                continue
+            duplicate = by_signature.get(signature)
+            if duplicate is not None:
+                skipped += 1
+                continue
+            cursor = conn.execute(
+                "INSERT INTO events (title, description, location, all_day, start_date, start_time, "
+                "end_date, end_time, reminder_minutes, recurrence, recurrence_until, external_uid, "
+                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                fields + (uid, now, now),
+            )
+            new_row = {
+                "id": cursor.lastrowid,
+                "title": event["title"],
+                "description": event["description"],
+                "location": event["location"],
+                "all_day": 1 if event["allDay"] else 0,
+                "start_date": event["startDate"],
+                "start_time": event["startTime"],
+                "end_date": event["endDate"],
+                "end_time": event["endTime"],
+                "reminder_minutes": event["reminderMinutes"],
+                "recurrence": event["recurrence"],
+                "recurrence_until": event["recurrenceUntil"],
+                "external_uid": uid,
+            }
+            by_uid[uid] = new_row
+            by_signature[signature] = new_row
+            imported += 1
+    return {"imported": imported, "updated": updated, "skipped": skipped, "total": len(events)}
+
+
+def _subscriptions_payload(conn):
+    rows = conn.execute(
+        "SELECT s.*, (SELECT COUNT(*) FROM external_events e WHERE e.subscription_id = s.id) "
+        "AS event_count FROM calendar_subscriptions s ORDER BY s.id ASC"
+    ).fetchall()
+    return {
+        "subscriptions": [
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "url": row["url"],
+                "createdAt": row["created_at"],
+                "lastFetchedAt": row["last_fetched_at"],
+                "lastError": row["last_error"] or "",
+                "eventCount": row["event_count"],
+            }
+            for row in rows
+        ]
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -789,6 +955,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(200, {"app": _app_payload(conn)})
                 return
 
+            if path == "/api/sync" and method == "GET":
+                self._require_auth(conn)
+                self._send_json(
+                    200,
+                    {
+                        "version": db.get_sync_version(conn),
+                        "today": date.today().isoformat(),
+                    },
+                )
+                return
+
+            if path == "/api/week" and method == "GET":
+                self._require_auth(conn)
+                raw_start = query.get("start", [""])[0]
+                if raw_start:
+                    start_day = _validate_date(raw_start, "Startdatum")
+                else:
+                    today_day = date.today()
+                    start_day = today_day - timedelta(days=today_day.weekday())
+                end_day = start_day + timedelta(days=6)
+                start_iso = start_day.isoformat()
+                end_iso = end_day.isoformat()
+                events = _list_events(conn, start_iso, end_iso)
+                self._send_json(200, family.build_week(conn, start_iso, end_iso, events))
+                return
+
             if path == "/api/settings" and method == "PUT":
                 self._require_auth(conn)
                 self._api_update_settings(conn)
@@ -858,6 +1050,81 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
                     conn.commit()
                     self._send_json(200, {"ok": True})
+                    return
+                raise ApiError(405, "Methode nicht erlaubt.")
+
+            if path == "/api/calendar/import" and method == "POST":
+                self._require_auth(conn)
+                data = self._read_json()
+                content = data.get("content")
+                if not isinstance(content, str) or not content.strip():
+                    raise ApiError(400, "Die Kalenderdatei ist leer.")
+                if len(content.encode("utf-8", errors="ignore")) > 2 * 1024 * 1024:
+                    raise ApiError(400, "Die Kalenderdatei ist zu groß (höchstens 2 MB).")
+                try:
+                    parsed = ics.parse_ics(content)
+                except ics.IcsError as exc:
+                    raise ApiError(400, str(exc))
+                self._send_json(200, _import_events(conn, parsed))
+                return
+
+            if path == "/api/calendar/subscriptions" and method == "GET":
+                self._require_auth(conn)
+                self._send_json(200, _subscriptions_payload(conn))
+                return
+
+            if path == "/api/calendar/subscriptions" and method == "POST":
+                self._require_auth(conn)
+                data = self._read_json()
+                name = _clean_text(data.get("name"), "Name", 80, required=True)
+                url = _clean_text(data.get("url"), "Adresse", 500, required=True)
+                parsed_url = urllib.parse.urlsplit(url)
+                if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+                    raise ApiError(
+                        400, "Bitte eine gültige Adresse angeben (beginnend mit http:// oder https://)."
+                    )
+                for row in conn.execute("SELECT url FROM calendar_subscriptions").fetchall():
+                    if row["url"].strip().casefold() == url.casefold():
+                        raise ApiError(409, "Dieser Kalender ist bereits abonniert.")
+                with conn:
+                    cursor = conn.execute(
+                        "INSERT INTO calendar_subscriptions (name, url, created_at) VALUES (?, ?, ?)",
+                        (name, url, _iso_utc()),
+                    )
+                ics.refresh_subscription(conn, cursor.lastrowid)
+                self._send_json(201, _subscriptions_payload(conn))
+                return
+
+            match = CAL_SUB_REFRESH_RE.match(path)
+            if match and method == "POST":
+                self._require_auth(conn)
+                sub_id = int(match.group(1))
+                row = conn.execute(
+                    "SELECT id FROM calendar_subscriptions WHERE id = ?", (sub_id,)
+                ).fetchone()
+                if not row:
+                    raise ApiError(404, "Kalender-Abo nicht gefunden.")
+                self._read_json()
+                try:
+                    ics.refresh_subscription(conn, sub_id, raise_errors=True)
+                except ics.IcsError as exc:
+                    raise ApiError(502, str(exc))
+                self._send_json(200, _subscriptions_payload(conn))
+                return
+
+            match = CAL_SUB_RE.match(path)
+            if match:
+                self._require_auth(conn)
+                sub_id = int(match.group(1))
+                if method == "DELETE":
+                    row = conn.execute(
+                        "SELECT id FROM calendar_subscriptions WHERE id = ?", (sub_id,)
+                    ).fetchone()
+                    if not row:
+                        raise ApiError(404, "Kalender-Abo nicht gefunden.")
+                    with conn:
+                        conn.execute("DELETE FROM calendar_subscriptions WHERE id = ?", (sub_id,))
+                    self._send_json(200, _subscriptions_payload(conn))
                     return
                 raise ApiError(405, "Methode nicht erlaubt.")
 

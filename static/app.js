@@ -45,6 +45,7 @@
   var CACHE_KEY = 'kleeblatt.offline.v1';
   var RECENT_KEY = 'kleeblatt.recent.v1';
   var WALL_KEY = 'kleeblatt.wall.v1';
+  var EVENT_OUTBOX_KEY = 'kleeblatt.events.outbox.v1';
   var CACHE_MONTH_LIMIT = 8;
   var WALL_NIGHT_START = 21;
   var WALL_NIGHT_END = 7;
@@ -52,10 +53,12 @@
   var SECTIONS = [
     ['heute', 'Heute', 'home'],
     ['calendar', 'Kalender', 'calendar'],
+    ['week', 'Woche', 'list'],
     ['shopping', 'Einkauf', 'cart'],
     ['tasks', 'Aufgaben', 'check-square'],
     ['kitchen', 'Küche', 'pot'],
-    ['family', 'Familie', 'users']
+    ['family', 'Familie', 'users'],
+    ['search', 'Suche', 'search']
   ];
 
   var state = {
@@ -75,6 +78,7 @@
     selectedDate: '',
     gridDays: [],
     events: [],
+    eventsBase: [],
     eventsByDate: {},
     holidaysByDate: {},
     holidayCache: {},
@@ -108,7 +112,15 @@
     currentToday: '',
     formEvents: null,
     formEventsRange: null,
-    conflictSeq: 0
+    conflictSeq: 0,
+    eventOutbox: readEventOutbox(),
+    outboxFlushing: false,
+    outboxFlushPromise: null,
+    nextTempEventId: 0,
+    syncVersion: 0,
+    syncTimer: null,
+    liveState: 'online',
+    syncNotice: ''
   };
 
   /* ------------------------------------------------------------------ */
@@ -622,8 +634,10 @@
 
   function clearOfflineCache() {
     storageRemove(CACHE_KEY);
+    storageRemove(EVENT_OUTBOX_KEY);
     state.cache = null;
     state.syncAt = '';
+    state.eventOutbox = [];
     if (window.KleeblattHub && window.KleeblattHub.clear) {
       window.KleeblattHub.clear();
     }
@@ -789,7 +803,8 @@
     state.viewYear = snap.year;
     state.viewMonth = snap.month;
     state.gridDays = buildMonthGrid(snap.year, snap.month);
-    state.events = snap.events || [];
+    state.eventsBase = snap.events || [];
+    state.events = overlayPendingEvents(state.eventsBase);
     state.eventsByDate = {};
     state.holidaysByDate = {};
     state.holidayCache = {};
@@ -833,8 +848,250 @@
         filtered.push(ev);
       }
     }
-    state.upcoming = filtered;
+    state.upcoming = overlayPendingEvents(filtered);
     state.upcomingLoaded = true;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Offline-Warteschlange für Termine                                   */
+  /* ------------------------------------------------------------------ */
+
+  function readEventOutbox() {
+    var raw = storageGet(EVENT_OUTBOX_KEY);
+    if (!raw) {
+      return [];
+    }
+    try {
+      var list = JSON.parse(raw);
+      return Object.prototype.toString.call(list) === '[object Array]' ? list : [];
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function saveEventOutbox() {
+    storageSet(EVENT_OUTBOX_KEY, JSON.stringify(state.eventOutbox));
+  }
+
+  function nextTempEventId() {
+    state.nextTempEventId++;
+    return -Math.floor(Date.now() / 1000) - state.nextTempEventId;
+  }
+
+  function eventFromPayload(payload, id, pending) {
+    payload = payload || {};
+    var allDay = !!payload.allDay;
+    return {
+      id: id,
+      title: payload.title || '',
+      description: payload.description || '',
+      location: payload.location || '',
+      allDay: allDay,
+      startDate: payload.startDate || '',
+      startTime: allDay ? null : (payload.startTime || null),
+      endDate: payload.endDate || payload.startDate || '',
+      endTime: allDay ? null : (payload.endTime || null),
+      reminderMinutes: payload.reminderMinutes === undefined ? null : payload.reminderMinutes,
+      recurrence: payload.recurrence || '',
+      recurrenceUntil: payload.recurrenceUntil || null,
+      memberIds: (payload.memberIds || []).slice(0),
+      readOnly: false,
+      pending: !!pending,
+      createdAt: '',
+      updatedAt: ''
+    };
+  }
+
+  function cloneEvent(ev) {
+    var out = {};
+    for (var key in ev) {
+      if (Object.prototype.hasOwnProperty.call(ev, key)) {
+        out[key] = ev[key];
+      }
+    }
+    out.memberIds = (ev.memberIds || []).slice(0);
+    return out;
+  }
+
+  function overlayPendingEvents(baseEvents) {
+    var events = [];
+    var i;
+    for (i = 0; i < baseEvents.length; i++) {
+      events.push(cloneEvent(baseEvents[i]));
+    }
+    for (var a = 0; a < state.eventOutbox.length; a++) {
+      var action = state.eventOutbox[a];
+      if (action.method === 'POST') {
+        var created = eventFromPayload(action.payload, action.tempId, true);
+        var replaced = false;
+        for (i = 0; i < events.length; i++) {
+          if (events[i].id === action.tempId) {
+            events[i] = created;
+            replaced = true;
+            break;
+          }
+        }
+        if (!replaced) {
+          events.push(created);
+        }
+      } else if (action.method === 'PUT') {
+        var updatedFound = false;
+        for (i = 0; i < events.length; i++) {
+          if (events[i].id === action.id) {
+            var updated = eventFromPayload(action.payload, events[i].id, true);
+            updated.createdAt = events[i].createdAt || '';
+            events[i] = updated;
+            updatedFound = true;
+            break;
+          }
+        }
+        if (!updatedFound && action.id > 0) {
+          events.push(eventFromPayload(action.payload, action.id, true));
+        }
+      } else if (action.method === 'DELETE') {
+        var kept = [];
+        for (i = 0; i < events.length; i++) {
+          if (events[i].id !== action.id) {
+            kept.push(events[i]);
+          }
+        }
+        events = kept;
+      }
+    }
+    return events;
+  }
+
+  function applyLocalEventChange() {
+    if (state.screen !== 'app' || !state.ready) {
+      return;
+    }
+    state.events = overlayPendingEvents(state.eventsBase || []);
+    if (state.wallMode) {
+      return;
+    }
+    if (state.section === 'calendar') {
+      rebuildDerived();
+      renderApp();
+    } else if ((state.section === 'heute' || state.section === 'week') && window.KleeblattHub) {
+      window.KleeblattHub.refresh();
+    }
+  }
+
+  function eventOverlay(baseEvents, startIso, endIso) {
+    var events = overlayPendingEvents(baseEvents || []);
+    if (!startIso || !endIso) {
+      return events;
+    }
+    var result = [];
+    for (var i = 0; i < events.length; i++) {
+      var ev = events[i];
+      var evEnd = ev.endDate || ev.startDate || '';
+      if (ev.startDate && ev.startDate <= endIso && evEnd >= startIso) {
+        result.push(ev);
+      }
+    }
+    return result;
+  }
+
+  function queueOfflineEvent(editingId, payload, isDelete) {
+    var action;
+    if (editingId && editingId < 0) {
+      // Noch nicht übertragener Termin: lokale Warteschlange direkt anpassen.
+      var kept = [];
+      for (var i = 0; i < state.eventOutbox.length; i++) {
+        var pendingAction = state.eventOutbox[i];
+        if (pendingAction.method === 'POST' && pendingAction.tempId === editingId) {
+          if (!isDelete) {
+            pendingAction.payload = payload;
+            kept.push(pendingAction);
+          }
+        } else if (pendingAction.id !== editingId) {
+          kept.push(pendingAction);
+        }
+      }
+      state.eventOutbox = kept;
+      saveEventOutbox();
+      applyLocalEventChange();
+      return;
+    }
+    if (isDelete) {
+      action = { method: 'DELETE', id: editingId };
+    } else if (editingId) {
+      action = { method: 'PUT', id: editingId, payload: payload };
+    } else {
+      var tempId = nextTempEventId();
+      action = { method: 'POST', id: tempId, tempId: tempId, payload: payload };
+    }
+    state.eventOutbox.push(action);
+    saveEventOutbox();
+    applyLocalEventChange();
+  }
+
+  function flushEventOutbox() {
+    if (state.outboxFlushing) {
+      return state.outboxFlushPromise || Promise.resolve(false);
+    }
+    if (state.offline || !state.eventOutbox.length || state.screen !== 'app' || !state.ready) {
+      return Promise.resolve(false);
+    }
+    state.outboxFlushing = true;
+    var changed = false;
+
+    function step() {
+      if (!state.eventOutbox.length) {
+        return Promise.resolve(changed);
+      }
+      var action = state.eventOutbox[0];
+      var url = '/api/events' + (action.method === 'POST' ? '' : '/' + action.id);
+      var body = action.method === 'DELETE' ? undefined : action.payload;
+      return api(action.method, url, body).then(function (data) {
+        state.eventOutbox.shift();
+        changed = true;
+        if (action.method === 'POST' && data && data.event && action.tempId) {
+          for (var i = 0; i < state.eventOutbox.length; i++) {
+            if (state.eventOutbox[i].id === action.tempId) {
+              state.eventOutbox[i].id = data.event.id;
+            }
+          }
+        }
+        saveEventOutbox();
+        return step();
+      }, function (err) {
+        if (err && err.network) {
+          state.offline = true;
+          return changed;
+        }
+        if (err && (err.status === 404 || err.status === 400 || err.status === 409)) {
+          state.eventOutbox.shift();
+          saveEventOutbox();
+          changed = true;
+          state.syncNotice = err.status === 404
+            ? 'Ein Termin wurde inzwischen auf einem anderen Gerät geändert oder gelöscht. Die Offline-Änderung konnte nicht übertragen werden.'
+            : (err.message || 'Eine Offline-Änderung am Termin wurde vom Server abgelehnt.');
+          toast('Konflikt beim Abgleich: ' + state.syncNotice);
+          return step();
+        }
+        return changed;
+      });
+    }
+
+    state.outboxFlushPromise = step().then(function (didChange) {
+      state.outboxFlushing = false;
+      state.outboxFlushPromise = null;
+      if (didChange && state.screen === 'app' && state.ready && !state.offline) {
+        if (state.activeModal) {
+          renderApp();
+        } else {
+          refreshActiveView();
+        }
+      }
+      return didChange;
+    }, function () {
+      state.outboxFlushing = false;
+      state.outboxFlushPromise = null;
+      return changed;
+    });
+    return state.outboxFlushPromise;
   }
 
   /* ------------------------------------------------------------------ */
@@ -914,7 +1171,9 @@
     state.authInfo = info;
     state.app = null;
     state.members = [];
+    state.eventsBase = [];
     state.events = [];
+    state.syncVersion = 0;
     state.eventsByDate = {};
     state.holidaysByDate = {};
     state.holidayCache = {};
@@ -1034,6 +1293,7 @@
     bindGlobalEvents();
     registerServiceWorker();
     startWallClock();
+    startLiveSync();
     checkAuth();
   }
 
@@ -1078,7 +1338,11 @@
     state.syncAt = '';
     state.cache = readOfflineCache();
     state.loadSeq++;
+    state.eventsBase = [];
     state.events = [];
+    state.syncVersion = 0;
+    state.syncNotice = '';
+    state.eventOutbox = readEventOutbox();
     state.eventsByDate = {};
     state.holidaysByDate = {};
     state.holidayCache = {};
@@ -1146,7 +1410,10 @@
     state.loadSeq++;
     state.upcomingSeq++;
     state.wall.seq++;
+    state.eventsBase = [];
     state.events = [];
+    state.syncVersion = 0;
+    state.eventOutbox = readEventOutbox();
     state.eventsByDate = {};
     state.holidaysByDate = {};
     state.holidayCache = {};
@@ -1527,7 +1794,8 @@
       var holResults = results[1];
       state.gridDays = grid;
       if (evResult.ok) {
-        state.events = evResult.events;
+        state.eventsBase = evResult.events;
+        state.events = overlayPendingEvents(state.eventsBase);
         state.eventsError = '';
         state.offline = false;
         state.syncAt = nowIso();
@@ -1575,6 +1843,9 @@
           updateCacheFromMonth(viewYear, viewMonth, state.events, state.holidayCache);
         }
         renderApp();
+        if (state.syncVersion === 0 && !state.offline) {
+          pollSync();
+        }
       }
     });
   }
@@ -1587,9 +1858,10 @@
       if (seq !== state.upcomingSeq) {
         return;
       }
-      var list = (data.events || []).filter(function (ev) {
+      var baseList = (data.events || []).filter(function (ev) {
         return ev.endDate >= today;
       });
+      var list = overlayPendingEvents(baseList);
       list.sort(function (a, b) {
         var ka = upcomingKey(a, today);
         var kb = upcomingKey(b, today);
@@ -1767,6 +2039,81 @@
     }, 60000);
   }
 
+  function setLiveIndicator(online) {
+    state.liveState = online ? 'online' : 'offline';
+    var el = byId('live-status');
+    if (!el) {
+      return;
+    }
+    el.className = 'live-status is-' + state.liveState;
+    el.innerHTML = '<span class="live-dot"></span>' + (online ? 'Live' : 'Offline');
+    el.setAttribute('title', online ? 'Verbunden – Änderungen erscheinen automatisch auf allen Geräten.' : 'Keine Verbindung zum Server.');
+  }
+
+  function pollSync() {
+    if (state.screen !== 'app' || !state.ready || document.visibilityState === 'hidden') {
+      return;
+    }
+    var wasOffline = state.offline;
+    api('GET', '/api/sync').then(function (data) {
+      setLiveIndicator(true);
+      if (wasOffline) {
+        state.offline = false;
+        state.syncVersion = data && data.version !== undefined ? data.version : 0;
+        if (state.section !== 'calendar' && window.KleeblattHub && window.KleeblattHub.reconnect) {
+          window.KleeblattHub.reconnect();
+        } else if (state.wallMode) {
+          loadWallData();
+        } else {
+          refreshCurrent();
+        }
+        flushEventOutbox();
+        return;
+      }
+      if (!data || data.version === undefined) {
+        return;
+      }
+      if (state.syncVersion === 0) {
+        state.syncVersion = data.version;
+        flushEventOutbox();
+        return;
+      }
+      if (data.version === state.syncVersion) {
+        flushEventOutbox();
+        return;
+      }
+      if (state.loading || state.activeModal) {
+        return;
+      }
+      if (state.section !== 'calendar' && window.KleeblattHub && window.KleeblattHub.isEditing && window.KleeblattHub.isEditing()) {
+        return;
+      }
+      if (state.section !== 'calendar' && window.KleeblattHub && window.KleeblattHub.isOffline && window.KleeblattHub.isOffline()) {
+        state.syncVersion = data.version;
+        window.KleeblattHub.reconnect();
+        flushEventOutbox();
+        return;
+      }
+      if (state.outboxFlushing || state.eventOutbox.length) {
+        flushEventOutbox();
+        return;
+      }
+      state.syncVersion = data.version;
+      refreshActiveView();
+    }, function (err) {
+      if (err && err.network) {
+        setLiveIndicator(false);
+      }
+    });
+  }
+
+  function startLiveSync() {
+    if (state.syncTimer) {
+      return;
+    }
+    state.syncTimer = setInterval(pollSync, 5000);
+  }
+
   /* ------------------------------------------------------------------ */
   /* App-Ansicht rendern                                                 */
   /* ------------------------------------------------------------------ */
@@ -1850,6 +2197,7 @@
         '</div>' : '') +
       '</div>' +
       '<div class="top-actions">' +
+        '<span id="live-status" class="live-status is-' + (state.offline ? 'offline' : 'online') + '" title="' + (state.offline ? 'Keine Verbindung zum Server.' : 'Verbunden – Änderungen erscheinen automatisch auf allen Geräten.') + '"><span class="live-dot"></span>' + (state.offline ? 'Offline' : 'Live') + '</span>' +
         renderAvatarStack(state.members, 4) +
         '<button type="button" class="icon-btn wall-btn" data-action="enter-wall" aria-label="Wandmodus" title="Wandmodus für die Küchenwand">' + icon('screen') + '</button>' +
         (fullscreenSupported ? '<button type="button" class="icon-btn fullscreen-btn" data-action="fullscreen" aria-label="' + fullscreenTitle + '" title="' + fullscreenTitle + '">' + icon(fullscreenNow ? 'fullscreen-exit' : 'fullscreen') + '</button>' : '') +
@@ -1911,6 +2259,11 @@
   }
 
   function renderWarningHtml() {
+    var noticeHtml = '';
+    if (state.syncNotice) {
+      noticeHtml = '<div class="holiday-warning sync-notice" role="status"><span>' + esc(state.syncNotice) + '</span>' +
+        '<button type="button" data-action="dismiss-notice">Schließen</button></div>';
+    }
     var offlineHtml = '';
     if (state.offline) {
       var stand = state.syncAt ? formatLocalDateTime(state.syncAt) : '';
@@ -1918,18 +2271,18 @@
         '<span><strong>Offline:</strong> Du siehst den gespeicherten Stand' + (stand ? ' vom ' + esc(stand) : '') + '. Neue Termine sind erst wieder mit Verbindung möglich.</span></div>';
     }
     if (state.eventsError) {
-      return offlineHtml + '<div class="holiday-warning" role="status"><span>' + esc(state.eventsError) + '</span>' +
+      return noticeHtml + offlineHtml + '<div class="holiday-warning" role="status"><span>' + esc(state.eventsError) + '</span>' +
         '<button type="button" data-action="retry-load">Erneut versuchen</button></div>';
     }
     if (state.holidayError) {
-      return offlineHtml + '<div class="holiday-warning" role="status"><span>' + esc(state.holidayError) + '</span>' +
+      return noticeHtml + offlineHtml + '<div class="holiday-warning" role="status"><span>' + esc(state.holidayError) + '</span>' +
         '<button type="button" data-action="retry-holidays">Erneut versuchen</button></div>';
     }
     if (state.holidayStale) {
-      return offlineHtml + '<div class="holiday-warning" role="status"><span>Ferien und Feiertage sind möglicherweise nicht ganz aktuell (gespeicherter Stand).</span>' +
+      return noticeHtml + offlineHtml + '<div class="holiday-warning" role="status"><span>Ferien und Feiertage sind möglicherweise nicht ganz aktuell (gespeicherter Stand).</span>' +
         '<button type="button" data-action="retry-holidays">Aktualisieren</button></div>';
     }
-    return offlineHtml;
+    return noticeHtml + offlineHtml;
   }
 
   function renderCalendarGrid(today) {
@@ -2039,6 +2392,9 @@
         var meta = '<span>' + icon('clock') + esc(formatEventTimeMeta(ev)) + '</span>';
         if (ev.location) {
           meta += '<span>' + icon('pin') + esc(ev.location) + '</span>';
+        }
+        if (ev.readOnly) {
+          meta += '<span>' + icon('link') + esc(ev.source || 'extern') + '</span>';
         }
         eventsHtml += '<button type="button" class="day-event-btn ' + eventColorClass(ev) + '" data-action="open-event" data-id="' + ev.id + '">' +
           '<span class="day-event-bar"></span>' +
@@ -2301,7 +2657,7 @@
           '<span class="wall-event-bar"></span>' +
           '<span class="wall-event-body">' +
             '<span class="wall-event-title">' + esc(item.title) + '</span>' +
-            '<span class="wall-event-meta">' + esc(formatEventTimeMeta(item)) + (item.location ? ' · ' + esc(item.location) : '') + '</span>' +
+            '<span class="wall-event-meta">' + esc(formatEventTimeMeta(item)) + (item.location ? ' · ' + esc(item.location) : '') + (item.readOnly ? ' · extern' : '') + '</span>' +
           '</span>' +
           renderAvatars(item.memberIds, 3, 'wall-event-avatars', 'avatar-sm') +
         '</div>';
@@ -2355,11 +2711,26 @@
     for (var p = 0; p < pickups.length && p < 4; p++) {
       pickupHtml += '<div class="wall-fam-row"><span class="wall-fam-main">' + (pickups[p].time ? esc(pickups[p].time) + ' · ' : '') + esc(pickups[p].person) + '</span><span class="wall-fam-meta">' + esc(pickups[p].child ? pickups[p].child + ' abholen' : '') + (pickups[p].note ? ' · ' + esc(pickups[p].note) : '') + '</span></div>';
     }
+    var notes = family.notes || [];
+    var notesHtml = '';
+    for (var n = 0; n < notes.length && n < 6; n++) {
+      var note = notes[n];
+      var noteMeta = [];
+      if (note.authorName) { noteMeta.push('von ' + note.authorName); }
+      if (note.targetName) { noteMeta.push('für ' + note.targetName); }
+      notesHtml += '<div class="wall-fam-row"><span class="wall-fam-main">' + esc(note.text) + '</span><span class="wall-fam-meta">' + esc(noteMeta.join(' · ')) + '</span></div>';
+    }
+    if (notes.length > 6) {
+      notesHtml += '<div class="wall-fam-more">+' + (notes.length - 6) + ' weitere</div>';
+    }
+    var notesBlock = notes.length
+      ? '<div class="wall-family wall-family-notes"><section class="wall-fam-col wall-notes"><div class="wall-fam-title">Pinnwand</div>' + notesHtml + '</section></div>'
+      : '';
     return '<div class="wall-family">' +
       '<section class="wall-fam-col"><div class="wall-fam-title">Aufgaben &amp; Müll</div>' + (tasksHtml || '<div class="wall-fam-empty">Alles erledigt</div>') + '</section>' +
       '<section class="wall-fam-col"><div class="wall-fam-title">Einkauf</div>' + (shopHtml || '<div class="wall-fam-empty">Nichts offen</div>') + '</section>' +
       '<section class="wall-fam-col"><div class="wall-fam-title">Abholung</div>' + (pickupHtml || '<div class="wall-fam-empty">Heute nichts geplant</div>') + '</section>' +
-    '</div>';
+    '</div>' + notesBlock;
   }
 
   function renderWall() {
@@ -2632,7 +3003,8 @@
 
   function openEventModal(ev, presetDate, options) {
     options = options || {};
-    var readOnly = !!options.readOnly || state.offline;
+    var readOnly = !!options.readOnly;
+    var externalEvent = !!(ev && ev.readOnly);
     var isCopy = !!options.copy && !!ev;
     var isEdit = !!ev && !isCopy;
     state.editingEventIsSeries = !!(isEdit && ev.recurrence);
@@ -2704,7 +3076,8 @@
           '</div>' +
           '<form id="event-form" novalidate' + (readOnly ? ' data-readonly="1"' : '') + '>' +
             '<div class="form-error" id="event-form-error" role="alert"></div>' +
-            (readOnly ? '<div class="info-box offline-note">' + icon('info') + '<span>Offline: Du kannst den Termin gerade nur ansehen. Änderungen sind wieder mit Verbindung möglich.</span></div>' : '') +
+            (readOnly ? '<div class="info-box offline-note">' + icon('info') + '<span>' + (externalEvent ? 'Dieser Termin stammt aus einem externen Kalender und ist nur lesbar.' : 'Offline: Du kannst den Termin gerade nur ansehen. Änderungen sind wieder mit Verbindung möglich.') + '</span></div>' : '') +
+            (!readOnly && state.offline ? '<div class="info-box offline-note">' + icon('info') + '<span>Offline: Deine Änderung wird auf diesem Gerät gespeichert und automatisch übertragen, sobald die Verbindung wieder da ist.</span></div>' : '') +
             '<div class="field">' +
               '<label class="field-label" for="event-title">Titel</label>' +
               '<input class="input input-title" id="event-title" type="text" maxlength="120" placeholder="z. B. Zahnarzt, Fußball, Omas Geburtstag" autocomplete="off" value="' + esc(title) + '"' + dis + '>' +
@@ -3006,10 +3379,6 @@
   }
 
   function copyEvent(id) {
-    if (state.offline) {
-      toast('Offline können Termine nur angesehen werden.');
-      return;
-    }
     var source = findEventById(id);
     if (!source) {
       toast('Der Termin wurde gerade geändert. Bitte aktualisiere den Kalender.');
@@ -3020,7 +3389,7 @@
   }
 
   function submitEventForm(form) {
-    if (state.offline || form.getAttribute('data-readonly') === '1') {
+    if (form.getAttribute('data-readonly') === '1') {
       return;
     }
     var errorId = 'event-form-error';
@@ -3101,6 +3470,15 @@
     var editingId = state.editingEventId;
     var method = editingId ? 'PUT' : 'POST';
     var url = editingId ? '/api/events/' + editingId : '/api/events';
+    if (state.offline || (editingId && editingId < 0)) {
+      queueOfflineEvent(editingId, payload, false);
+      closeModal();
+      if (!state.offline) {
+        flushEventOutbox();
+      }
+      toast(editingId ? 'Gespeichert – Änderung wird übertragen.' : 'Offline gespeichert – Termin wird übertragen, sobald Verbindung da ist.');
+      return;
+    }
     setBusy(btn, true, 'Speichern …');
     api(method, url, payload).then(function () {
       rememberEventUsage(timed ? startTime : null, timed ? endTime : null, memberIds);
@@ -3108,18 +3486,30 @@
       toast(editingId ? 'Termin geändert.' : 'Termin gespeichert.');
       refreshCurrent();
     }, function (err) {
+      if (err && err.network) {
+        state.offline = true;
+        queueOfflineEvent(editingId, payload, false);
+        closeModal();
+        toast('Keine Verbindung – Termin offline gespeichert und wird übertragen.');
+        return;
+      }
       setBusy(btn, false);
       showFormError(errorId, err.message);
     });
   }
 
   function deleteCurrentEvent(id, btn) {
-    if (state.offline) {
-      toast('Offline können Termine nur angesehen werden.');
-      return;
-    }
     var question = state.editingEventIsSeries ? 'Diese Terminserie wirklich löschen?' : 'Diesen Termin wirklich löschen?';
     if (!window.confirm(question)) {
+      return;
+    }
+    if (state.offline || id < 0) {
+      queueOfflineEvent(id, null, true);
+      closeModal();
+      if (!state.offline) {
+        flushEventOutbox();
+      }
+      toast(id < 0 && !state.offline ? 'Termin entfernt.' : 'Offline gelöscht – wird übertragen, sobald Verbindung da ist.');
       return;
     }
     setBusy(btn, true, 'Löschen …');
@@ -3128,6 +3518,13 @@
       toast('Termin gelöscht.');
       refreshCurrent();
     }, function (err) {
+      if (err && err.network) {
+        state.offline = true;
+        queueOfflineEvent(id, null, true);
+        closeModal();
+        toast('Keine Verbindung – Löschung wird übertragen, sobald Verbindung da ist.');
+        return;
+      }
       setBusy(btn, false);
       showFormError('event-form-error', err.message);
     });
@@ -3185,7 +3582,10 @@
       backups: null,
       backupsLoading: false,
       backupsError: '',
-      backupsShared: null
+      backupsShared: null,
+      subscriptions: null,
+      subscriptionsLoading: false,
+      subscriptionsError: ''
     };
     state.activeModal = 'settings';
     var tabs = [
@@ -3218,6 +3618,9 @@
     renderSettingsBody();
     if (state.settingsUi && state.settingsUi.tab === 'backup') {
       loadBackups();
+    }
+    if (state.settingsUi && state.settingsUi.tab === 'app') {
+      loadSubscriptions();
     }
   }
 
@@ -3615,7 +4018,192 @@
       '<button type="button" class="btn btn-ghost btn-sm btn-regenerate" data-action="regenerate-token">Abo-Links erneuern (alte werden ungültig)</button>' +
     '</div>';
 
-    return installHtml + calendarHtml;
+    var importHtml = '<div class="settings-section">' +
+      '<h3 class="settings-section-title">Kalender importieren (.ics)</h3>' +
+      '<p class="settings-section-desc">Termine aus einer iCalendar-Datei übernehmen, zum Beispiel von einer Schul- oder Vereinsseite. Bereits vorhandene Termine werden erkannt und nicht doppelt angelegt.</p>' +
+      '<div class="settings-import-row">' +
+        '<input class="input ics-file-input" id="ics-import-file" type="file" accept=".ics,text/calendar" aria-label="iCalendar-Datei auswählen">' +
+        '<button type="button" class="btn btn-primary btn-sm" data-action="import-ics">' + icon('download') + 'Importieren</button>' +
+      '</div>' +
+      '<div class="form-error" id="ics-import-error" role="alert"></div>' +
+      '<div class="form-success" id="ics-import-success" role="status"></div>' +
+    '</div>';
+
+    var ui = state.settingsUi || {};
+    var subsHtml = '<div class="settings-section">' +
+      '<h3 class="settings-section-title">Fremde Kalender abonnieren (nur lesen)</h3>' +
+      '<p class="settings-section-desc">Externe iCalendar-Adressen (https://…/kalender.ics) werden regelmäßig aktualisiert und nur lesend im Kalender angezeigt. Sie lassen sich hier nicht bearbeiten und werden nicht in eure Abo-Links übernommen.</p>';
+    if (ui.subscriptionsError) {
+      subsHtml += '<div class="form-error is-visible">' + esc(ui.subscriptionsError) + '</div>';
+    }
+    if (!ui.subscriptions) {
+      subsHtml += '<p class="field-hint">Kalender-Abos werden geladen …</p>';
+    } else if (!ui.subscriptions.length) {
+      subsHtml += '<p class="field-hint">Noch keine fremden Kalender abonniert.</p>';
+    } else {
+      subsHtml += '<div class="sub-list">';
+      for (var s = 0; s < ui.subscriptions.length; s++) {
+        var sub = ui.subscriptions[s];
+        var metaParts = [];
+        metaParts.push(sub.lastFetchedAt ? 'Zuletzt geladen ' + formatLocalDateTime(sub.lastFetchedAt) : 'Noch nicht geladen');
+        metaParts.push(sub.eventCount + ' Termine');
+        if (sub.lastError) {
+          metaParts.push('Fehler: ' + sub.lastError);
+        }
+        subsHtml += '<div class="sub-row' + (sub.lastError ? ' has-error' : '') + '">' +
+          '<div class="sub-info"><div class="sub-name">' + esc(sub.name) + '</div>' +
+          '<div class="sub-url">' + esc(sub.url) + '</div>' +
+          '<div class="sub-meta">' + esc(metaParts.join(' · ')) + '</div></div>' +
+          '<div class="sub-actions">' +
+            '<button type="button" class="mini-btn" data-action="refresh-subscription" data-id="' + sub.id + '" aria-label="' + esc(sub.name) + ' aktualisieren" title="Jetzt aktualisieren">' + icon('refresh') + '</button>' +
+            '<button type="button" class="mini-btn is-danger" data-action="delete-subscription" data-id="' + sub.id + '" aria-label="' + esc(sub.name) + ' entfernen" title="Abo entfernen">' + icon('trash') + '</button>' +
+          '</div>' +
+        '</div>';
+      }
+      subsHtml += '</div>';
+    }
+    subsHtml += '<div class="sub-add-row">' +
+      '<input class="input" id="settings-sub-name" type="text" maxlength="80" placeholder="Name, z. B. Schulkalender" autocomplete="off" aria-label="Name des Kalenders">' +
+      '<input class="input" id="settings-sub-url" type="url" maxlength="500" placeholder="https://…/kalender.ics" autocomplete="off" aria-label="Adresse des Kalenders">' +
+      '<button type="button" class="btn btn-primary btn-sm" data-action="add-subscription">' + icon('plus') + 'Abonnieren</button>' +
+    '</div>' +
+    '<div class="form-error" id="sub-add-error" role="alert"></div>' +
+    '</div>';
+
+    return installHtml + calendarHtml + importHtml + subsHtml;
+  }
+
+  function loadSubscriptions() {
+    if (!state.settingsUi) {
+      return;
+    }
+    state.settingsUi.subscriptionsLoading = true;
+    state.settingsUi.subscriptionsError = '';
+    api('GET', '/api/calendar/subscriptions').then(function (data) {
+      if (!state.settingsUi) {
+        return;
+      }
+      state.settingsUi.subscriptionsLoading = false;
+      state.settingsUi.subscriptions = data.subscriptions || [];
+      if (state.settingsUi.tab === 'app') {
+        renderSettingsBody();
+      }
+    }, function (err) {
+      if (!state.settingsUi) {
+        return;
+      }
+      state.settingsUi.subscriptionsLoading = false;
+      state.settingsUi.subscriptionsError = (err && err.message) || 'Kalender-Abos konnten nicht geladen werden.';
+      if (state.settingsUi.tab === 'app') {
+        renderSettingsBody();
+      }
+    });
+  }
+
+  function importIcsFile() {
+    if (!state.settingsUi) {
+      return;
+    }
+    clearFormMessage('ics-import-error');
+    clearFormMessage('ics-import-success');
+    var input = byId('ics-import-file');
+    if (!input || !input.files || !input.files.length) {
+      showFormError('ics-import-error', 'Bitte zuerst eine .ics-Datei auswählen.');
+      return;
+    }
+    var file = input.files[0];
+    if (file.size > 2 * 1024 * 1024) {
+      showFormError('ics-import-error', 'Die Datei ist zu groß (höchstens 2 MB).');
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      api('POST', '/api/calendar/import', { content: String(reader.result || '') }).then(function (data) {
+        var parts = [];
+        parts.push((data.imported || 0) + ' neu');
+        if (data.updated) { parts.push(data.updated + ' aktualisiert'); }
+        if (data.skipped) { parts.push(data.skipped + ' übersprungen (schon vorhanden)'); }
+        var message = 'Import fertig: ' + parts.join(', ') + '.';
+        showFormSuccess('ics-import-success', message);
+        toast(message);
+        input.value = '';
+        refreshCurrent();
+      }, function (err) {
+        showFormError('ics-import-error', (err && err.message) || 'Der Import hat nicht geklappt.');
+      });
+    };
+    reader.onerror = function () {
+      showFormError('ics-import-error', 'Die Datei konnte nicht gelesen werden.');
+    };
+    reader.readAsText(file);
+  }
+
+  function addSubscription() {
+    if (!state.settingsUi) {
+      return;
+    }
+    clearFormMessage('sub-add-error');
+    var nameEl = byId('settings-sub-name');
+    var urlEl = byId('settings-sub-url');
+    var name = nameEl ? nameEl.value.trim() : '';
+    var url = urlEl ? urlEl.value.trim() : '';
+    if (!name) {
+      showFormError('sub-add-error', 'Bitte einen Namen für den Kalender eingeben.');
+      if (nameEl) { nameEl.focus(); }
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) {
+      showFormError('sub-add-error', 'Bitte eine gültige Adresse angeben (beginnend mit http:// oder https://).');
+      if (urlEl) { urlEl.focus(); }
+      return;
+    }
+    api('POST', '/api/calendar/subscriptions', { name: name, url: url }).then(function (data) {
+      if (!state.settingsUi) {
+        return;
+      }
+      state.settingsUi.subscriptions = data.subscriptions || [];
+      renderSettingsBody();
+      refreshCurrent();
+      toast('Kalender abonniert.');
+    }, function (err) {
+      showFormError('sub-add-error', (err && err.message) || 'Der Kalender konnte nicht abonniert werden.');
+    });
+  }
+
+  function refreshSubscription(id, btn) {
+    if (!state.settingsUi) {
+      return;
+    }
+    if (btn) { btn.disabled = true; }
+    api('POST', '/api/calendar/subscriptions/' + id + '/refresh', {}).then(function (data) {
+      if (!state.settingsUi) {
+        return;
+      }
+      state.settingsUi.subscriptions = data.subscriptions || [];
+      renderSettingsBody();
+      refreshCurrent();
+      toast('Kalender aktualisiert.');
+    }, function (err) {
+      toast((err && err.message) || 'Der Kalender konnte nicht aktualisiert werden.');
+      loadSubscriptions();
+    });
+  }
+
+  function deleteSubscription(id) {
+    if (!state.settingsUi || !window.confirm('Diesen Kalender und seine angezeigten Termine entfernen?')) {
+      return;
+    }
+    api('DELETE', '/api/calendar/subscriptions/' + id).then(function (data) {
+      if (!state.settingsUi) {
+        return;
+      }
+      state.settingsUi.subscriptions = data.subscriptions || [];
+      renderSettingsBody();
+      refreshCurrent();
+      toast('Kalender-Abo entfernt.');
+    }, function (err) {
+      toast((err && err.message) || 'Das Kalender-Abo konnte nicht entfernt werden.');
+    });
   }
 
   function submitGeneralSettings(form) {
@@ -3919,25 +4507,35 @@
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && state.screen === 'app' && state.ready && !state.activeModal) {
         refreshActiveView();
+        pollSync();
       }
     });
     window.addEventListener('focus', function () {
       if (state.screen === 'app' && state.ready && !state.activeModal) {
         refreshActiveView();
+        pollSync();
       }
     });
     window.addEventListener('online', function () {
       if (state.screen === 'app' && state.ready) {
-        if (state.offline && state.section !== 'calendar' && window.KleeblattHub) {
-          state.offline = false;
-          state.hubRendered = false;
-          renderApp();
-          return;
+        state.offline = false;
+        setLiveIndicator(true);
+        if (state.section !== 'calendar' && window.KleeblattHub) {
+          if (window.KleeblattHub.reconnect) {
+            window.KleeblattHub.reconnect();
+          } else {
+            state.hubRendered = false;
+            renderApp();
+          }
+        } else {
+          refreshActiveView();
         }
-        refreshActiveView();
+        flushEventOutbox();
+        pollSync();
       }
     });
     window.addEventListener('offline', function () {
+      setLiveIndicator(false);
       if (state.screen === 'app' && state.ready && !state.offline) {
         state.offline = true;
         renderApp();
@@ -4048,7 +4646,7 @@
       var eventId = parseInt(actionEl.getAttribute('data-id'), 10);
       var found = findEventById(eventId);
       if (found) {
-        openEventModal(found, null, { readOnly: state.offline });
+        openEventModal(found, null, { readOnly: !!found.readOnly });
       } else {
         toast('Der Termin wurde gerade geändert. Bitte aktualisiere den Kalender.');
         refreshCurrent();
@@ -4068,12 +4666,13 @@
       return;
     }
     if (action === 'new-event') {
-      if (state.offline) {
-        toast('Offline können Termine nur angesehen werden.');
-        return;
-      }
       var fallbackDate = state.section === 'calendar' ? state.selectedDate : todayIso();
       openEventModal(null, actionEl.getAttribute('data-date') || fallbackDate);
+      return;
+    }
+    if (action === 'dismiss-notice') {
+      state.syncNotice = '';
+      renderApp();
       return;
     }
     if (action === 'close-modal') {
@@ -4133,6 +4732,9 @@
       if (state.settingsUi.tab === 'backup') {
         loadBackups();
       }
+      if (state.settingsUi.tab === 'app') {
+        loadSubscriptions();
+      }
       return;
     }
     if (action === 'retry-load') {
@@ -4182,6 +4784,22 @@
       }, function () {
         toast('Kopieren hat nicht geklappt. Bitte den Link markieren und von Hand kopieren.');
       });
+      return;
+    }
+    if (action === 'import-ics') {
+      importIcsFile();
+      return;
+    }
+    if (action === 'add-subscription') {
+      addSubscription();
+      return;
+    }
+    if (action === 'refresh-subscription') {
+      refreshSubscription(parseInt(actionEl.getAttribute('data-id'), 10), actionEl);
+      return;
+    }
+    if (action === 'delete-subscription') {
+      deleteSubscription(parseInt(actionEl.getAttribute('data-id'), 10));
       return;
     }
     if (action === 'regenerate-token') {
@@ -4283,15 +4901,37 @@
     }
   }
 
+  function openEventById(id, dateIso) {
+    if (state.screen !== 'app' || !state.ready) {
+      return;
+    }
+    var local = findEventById(id);
+    if (local) {
+      openEventModal(local, null, { readOnly: !!local.readOnly });
+      return;
+    }
+    var day = dateIso || todayIso();
+    api('GET', '/api/events?start=' + day + '&end=' + day).then(function (data) {
+      var list = data.events || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === id) {
+          openEventModal(list[i], null, { readOnly: !!list[i].readOnly });
+          return;
+        }
+      }
+      toast('Der Termin wurde nicht gefunden.');
+    }, function (err) {
+      toast((err && err.message) || 'Der Termin konnte nicht geladen werden.');
+    });
+  }
+
   window.KleeblattApp = {
     toast: toast,
     switchSection: switchSection,
+    openEventById: openEventById,
+    eventOverlay: eventOverlay,
     newEvent: function (dateIso) {
       if (state.screen !== 'app' || !state.ready) {
-        return;
-      }
-      if (state.offline) {
-        toast('Offline können Termine nur angesehen werden.');
         return;
       }
       openEventModal(null, dateIso || todayIso());

@@ -7,7 +7,7 @@ import os
 import socket
 import sys
 
-from kleeblatt import backup, db, notify, web
+from kleeblatt import backup, db, ics, notify, web
 from kleeblatt.config import APP_NAME, VERSION
 
 
@@ -94,12 +94,15 @@ def main(argv=None):
     scheduler.start()
     reminders = notify.ReminderScheduler()
     reminders.start()
+    subscriptions = ics.SubscriptionScheduler()
+    subscriptions.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nKleeblatt wird beendet. Bis bald!")
     finally:
         reminders.stop()
+        subscriptions.stop()
         scheduler.stop()
         server.server_close()
     return 0

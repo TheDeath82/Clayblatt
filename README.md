@@ -18,8 +18,16 @@ HTTPS-Adresse darauf zu.
   geladen, zwischengespeichert und im Monatskalender farbig angezeigt.
 - **Kalender-Abos (iCal):** euren Familienkalender zusätzlich in Apple Kalender,
   Google Kalender & Co. abonnieren – wahlweise mit oder ohne Ferien und Feiertage.
+  Umgekehrt lassen sich `.ics`-Dateien importieren und fremde Kalender als
+  schreibgeschütztes Abo einbinden.
 - **Termine mit Wiederholung und Erinnerung:** täglich, wöchentlich, alle 2 Wochen,
-  monatlich oder jährlich (mit optionalem Serienende); Erinnerungen per ntfy.
+  monatlich oder jährlich (mit optionalem Serienende); Erinnerungen per ntfy,
+  zuverlässig mit Nachholen verpasster Erinnerungen und eigenen Themen pro Person.
+- **Live-Abgleich:** Änderungen auf einem Gerät erscheinen innerhalb weniger
+  Sekunden auf allen anderen Geräten.
+- **Pinnwand, Wochenansicht und Suche:** kurze Nachrichten für die Familie,
+  sieben Tage auf einen Blick (Termine, Essen, Abholung, Aufgaben) und eine
+  globale Suche über alle Bereiche.
 - **Einkauf:** mehrere Listen, Lieblingsmärkte mit Sortierung nach Markt, Menge,
   Notiz, Dringend-Markierung, Preisnotiz pro Artikel, wiederkehrende Artikel,
   „Zuletzt gekauft“-Vorschläge, Barcode-Suche über Open Food Facts und Offline-Abhaken.
@@ -27,9 +35,10 @@ HTTPS-Adresse darauf zu.
   Wiederholung und Erinnerung; Wochenstatistik „Diese Woche erledigt“.
 - **Küche:** Wochenplan, Rezepte mit Link (z. B. chefkoch.de oder
   monsieur-cuisine.com) und Zutatenliste, Zutaten mit einem Klick auf die
-  Einkaufsliste, Vorrat mit Haltbarkeit und Hinweis auf bald Ablaufendes.
+  Einkaufsliste, Vorrat mit Haltbarkeit und Hinweis auf bald Ablaufendes;
+  **Was kochen?** schlägt Gerichte aus dem Vorrat vor und listet fehlende Zutaten.
 - **Familie:** Kontakte mit Notfall-Markierung und Anruf-/E-Mail-Link, Abholplan
-  nach Wochentagen und Erinnerungen per ntfy (auch selbst gehostet).
+  nach Wochentagen, Pinnwand und Erinnerungen per ntfy (auch selbst gehostet).
 - **Automatische Datensicherung:** jeden Tag eine Sicherung auf dem Tablet, 7 Tages-
   und 4 Wochenstände, zusätzlich eine Kopie im gemeinsamen Speicher; Herunterladen
   und Wiederherstellen direkt in den Einstellungen.
@@ -39,9 +48,10 @@ HTTPS-Adresse darauf zu.
 - **Drei Farbschemata und eigene Farbe:** Hellblau (Standard), Salmon und Rose
   sowie eine eigene Hauptfarbe – pro Gerät in den Einstellungen wählbar, auch im
   Wandmodus.
-- **Offline lesen:** die zuletzt geladenen Monate und Familienbereiche bleiben ohne
-  Verbindung sichtbar; auf der Einkaufsliste lässt sich sogar offline abhaken,
-  die Änderung wird später automatisch übertragen.
+- **Offline:** die zuletzt geladenen Monate und Familienbereiche bleiben ohne
+  Verbindung sichtbar; Termine und Aufgaben lassen sich offline anlegen, ändern,
+  abhaken und löschen, auf der Einkaufsliste abhaken. Die Änderungen werden später
+  automatisch übertragen.
 - **Komfort beim Eintragen:** Hinweis bei zeitlichen Überschneidungen, Vorschläge für
   zuletzt genutzte Uhrzeiten und Personen, „Kopieren“ für wiederkehrende Abläufe.
 - **Eigene Daten:** SQLite-Datei auf eurem Gerät, Familienpasswort statt Cloud-Konto,
@@ -289,13 +299,16 @@ Kalender** bei den Abo-Links (dort ggf. `127.0.0.1` durch die WLAN-Adresse erset
   Hell mit Sättigung × 0,382 und Helligkeit 100 %, Dunkel mit Helligkeit × 0,382.
   Die Auswahl wird nur auf diesem Gerät gespeichert und gilt auch im Wandmodus.
   Jedes Handy und Tablet kann eine andere Farbe verwenden.
-- **Automatisch aktuell:** Der Kalender lädt alle 60 Sekunden neu, wenn er sichtbar
-  ist, außerdem beim Zurückkehren in den Tab. Einträge von Handys erscheinen so
-  automatisch auf dem Küchentablet.
+- **Automatisch aktuell:** Kleeblatt gleicht alle 5 Sekunden live ab (Anzeige
+  „Live“ oben rechts). Änderungen von Handys erscheinen so fast sofort auf dem
+  Küchentablet; zusätzlich wird beim Zurückkehren in den Tab und alle 60 Sekunden
+  vollständig nachgeladen. Termine aus abonnierten fremden Kalendern tragen den
+  Hinweis „extern“ und sind nur lesbar; importierte `.ics`-Termine werden normale,
+  bearbeitbare Termine.
 
 ---
 
-## 5. Familienbereiche: Heute, Einkauf, Aufgaben, Küche und Familie
+## 5. Familienbereiche: Heute, Woche, Einkauf, Aufgaben, Küche, Familie und Suche
 
 Unter dem Kalender liegen in der Navigation die weiteren Bereiche. Jeder Bereich
 lädt nur, wenn er geöffnet wird; die zuletzt geladenen Daten werden auf dem Gerät
@@ -303,9 +316,24 @@ gespeichert, damit sie ohne Verbindung sichtbar bleiben.
 
 ### Heute
 
-Die Startübersicht des Tages: Termine, offene Aufgaben, Müllabfuhr, Einkauf,
+Die Startübersicht des Tages: **Pinnwand** (kurze Nachrichten mit „Gesehen“,
+„Erledigt“ und Löschen, optional von Person zu Person), fällige **Erinnerungen**
+(mit „Später“ und „Erledigt“), Termine, offene Aufgaben, Müllabfuhr, Einkauf,
 Abholung und Vorrat, der bald abläuft. Über die Kacheln springt ihr direkt in den
 passenden Bereich oder legt einen neuen Termin an.
+
+### Woche
+
+Sieben Tageskarten mit Terminen (auch externen), Essen aus dem Wochenplan,
+Abholung und offenen Aufgaben. Aufgaben und Plan-Einträge lassen sich mit einem
+Tipp auf den Pfeil um einen Tag verschieben; überfällige Aufgaben stehen oben.
+Mit „Vorige“, „Diese Woche“ und „Nächste“ blättert ihr durch die Wochen.
+
+### Suche
+
+Durchsucht Termine, Einkauf, Aufgaben, Rezepte, Vorrat, Kontakte/Abholplan und
+Pinnwand auf einmal. Suchbereich und Person lassen sich einschränken; ein Treffer
+öffnet direkt den passenden Eintrag bzw. Termin.
 
 ### Einkauf
 
@@ -341,6 +369,9 @@ passenden Bereich oder legt einen neuen Termin an.
 - **Abhaken:** Einmalige Aufgaben wandern nach „Erledigt“. Wiederkehrende Aufgaben
   bleiben offen und springen auf das nächste Fälligkeitsdatum. „Diese Woche
   erledigt“ zählt die erledigten Aufgaben je Person.
+- **Offline:** Aufgaben und Müllabfuhr lassen sich ohne Verbindung anlegen, ändern,
+  abhaken und löschen. Kleeblatt zeigt „wird übertragen“ und schickt die Änderungen
+  automatisch, sobald die Verbindung zurück ist.
 
 ### Küche
 
@@ -358,6 +389,9 @@ passenden Bereich oder legt einen neuen Termin an.
   Haltbarkeit und Notiz. Was in den nächsten 7 Tagen abläuft, steht oben und
   erscheint auch bei „Heute“. Erledigte Einkäufe lassen sich mit einem Klick in den
   Vorrat übernehmen, Vorratseinträge wieder auf die Einkaufsliste setzen.
+- **Was kochen?:** schlägt Rezepte nach Trefferquote im Vorrat vor, nennt fehlende
+  Zutaten und bald ablaufende Lebensmittel. **Fehlende auf die Liste** setzt nur
+  das, was noch fehlt und nicht schon auf der Einkaufsliste steht.
 
 ### Familie
 
@@ -368,10 +402,14 @@ passenden Bereich oder legt einen neuen Termin an.
   heutige Abholung erscheint bei „Heute“ und im Wandmodus.
 - **Erinnerungen per ntfy:** Server (Standard `https://ntfy.sh`), Thema und optional
   ein Zugangs-Token eintragen. Die kostenlose ntfy-App auf den Handys abonniert
-  dasselbe Thema; **Test senden** prüft die Einrichtung. Das Tablet schickt die
-  Erinnerungen, solange es läuft und Internet hat (auch an einen selbst gehosteten
-  ntfy-Server). Themen bei ntfy.sh sind nicht geheim – am besten ein schwer zu
-  erratendes Thema wählen.
+  dasselbe Thema; **Test senden** prüft die Einrichtung. Zusätzlich lässt sich pro
+  Person ein eigenes Thema hinterlegen (z. B. für Benachrichtigungen nur auf dem
+  eigenen Handy). Verpasste Erinnerungen werden bis zu 24 Stunden nachgetragen;
+  ein fehlgeschlagener Versand wird wiederholt. In **Heute** stehen fällige
+  Erinnerungen mit „Später“ und „Erledigt“, und ein Fehlerhinweis zeigt, wenn ntfy
+  zuletzt nicht erreichbar war. Das Tablet schickt die Erinnerungen (auch an einen
+  selbst gehosteten ntfy-Server). Themen bei ntfy.sh sind nicht geheim – am besten
+  ein schwer zu erratendes Thema wählen.
 
 **Nicht enthalten:** Dokumente und Notfallmappe (Schulbriefe, Impfpass,
 Versicherungen) sowie eine eigene Schule/Kita-Planung wurden bewusst nicht
@@ -592,16 +630,18 @@ Web-App“ (bei iOS 26 standardmäßig an).
 ### Ohne Verbindung (Offline)
 
 Kleeblatt merkt sich auf jedem Gerät die zuletzt geladenen Monate (bis zu 8), die
-nächsten Termine und die zuletzt geöffneten Familienbereiche (Heute, Einkauf,
-Aufgaben, Küche, Familie). Ist das Tablet oder Handy gerade nicht erreichbar (kein
-WLAN, Flugmodus, Tunnel weg), zeigt die App den gespeicherten Stand mit dem
-Hinweis „Offline“: Monate durchblättern, Termine und Listen ansehen funktioniert
-weiter. Auf der Einkaufsliste lassen sich Artikel sogar offline abhaken; die
-Änderungen warten auf dem Gerät und werden übertragen, sobald die Verbindung
-zurück ist. Anderes Eintragen und Ändern sowie die Einstellungen brauchen eine
-Verbindung. Sobald die Verbindung zurück ist, aktualisiert sich die Anzeige von
-selbst. Beim Abmelden oder wenn die Anmeldung abläuft, wird die Offline-Kopie auf
-dem Gerät gelöscht. Die Offline-Daten liegen nur im Browser des jeweiligen Geräts.
+nächsten Termine und die zuletzt geöffneten Familienbereiche (Heute, Woche,
+Einkauf, Aufgaben, Küche, Familie). Ist das Tablet oder Handy gerade nicht
+erreichbar (kein WLAN, Flugmodus, Tunnel weg), zeigt die App den gespeicherten
+Stand mit dem Hinweis „Offline“: Monate durchblättern und alles ansehen
+funktioniert weiter. **Offline schreiben:** Termine lassen sich anlegen, ändern und
+löschen, Aufgaben und Müllabfuhr anlegen, ändern, abhaken und löschen, und auf der
+Einkaufsliste Artikel abhaken. Die Änderungen warten auf dem Gerät und werden
+übertragen, sobald die Verbindung zurück ist; Termine aus fremden Kalendern,
+Pinnwand-Nachrichten und die Einstellungen brauchen eine Verbindung. Sobald die
+Verbindung zurück ist, aktualisiert sich die Anzeige von selbst. Beim Abmelden oder
+wenn die Anmeldung abläuft, wird die Offline-Kopie auf dem Gerät gelöscht. Die
+Offline-Daten liegen nur im Browser des jeweiligen Geräts.
 
 ### WLAN oder HTTPS?
 
@@ -666,6 +706,19 @@ HTTPS-Adresse aus Abschnitt 7. Dann enthalten die Kopier-Links bereits die
 **Aktualisierung:** Die Abo-Datei wird bei jedem Abruf frisch erzeugt und enthält
 alle Termine. Wann eine Kalender-App neu lädt, entscheidet die App selbst (meist
 alle paar Stunden); die Datei bittet um Aktualisierung im 6-Stunden-Takt.
+
+**Fremde Kalender importieren und abonnieren:** In **Einstellungen → App &
+Kalender** könnt ihr eine `.ics`-Datei importieren (z. B. Schul- oder
+Vereinskalender; höchstens 2 MB). Bereits vorhandene Termine werden anhand ihrer
+UID bzw. Inhalte erkannt, nicht doppelt angelegt und bei Änderungen aktualisiert.
+Importierte Termine werden normale Kleeblatt-Termine: sie sind bearbeitbar,
+erscheinen im Export und können wie eigene Termine erinnert werden.
+Zusätzlich lassen sich externe `http(s)://…/kalender.ics`-Adressen als Abo
+hinterlegen; Kleeblatt lädt sie regelmäßig (etwa alle 30 Minuten) und zeigt die
+Termine schreibgeschützt mit dem Hinweis „extern“ im Kalender, in der Wochenansicht
+und in der Suche an. Abonnierte Termine werden nicht in eure eigenen Abo-Links
+exportiert und lösen keine eigenen Erinnerungen aus. Schlägt ein Abruf fehl,
+bleiben die zuletzt geladenen Termine erhalten und der Fehler steht beim Abo.
 
 ---
 
@@ -744,9 +797,12 @@ git pull --ff-only
 Danach den Server wieder starten: `python server.py` oder bei eingerichtetem HTTPS
 `bash scripts/https.sh start`. `data/` und `.https.conf` sind aus dem Git
 ausgeschlossen und bleiben erhalten. Es gibt keine Datenbank-Migrationen mit
-externen Werkzeugen; die Tabellen werden beim Start bei Bedarf angelegt. Danach
-`sh scripts/termux-boot.sh` einmal erneut ausführen, damit der Autostart die
-aktuelle Fassung nutzt.
+externen Werkzeugen; neue Tabellen und Spalten (ab 1.3.0 z. B. Pinnwand,
+Erinnerungsstatus, Kalender-Abos, Live-Abgleich) werden beim Start automatisch
+angelegt. Vor dem Update lohnt sich trotzdem eine Sicherung (Einstellungen →
+Sicherung → Jetzt sichern). Die Browser-App lädt ihre Dateien nach dem Neustart
+neu (Cache-Version wird automatisch erneuert). Danach `sh scripts/termux-boot.sh`
+einmal erneut ausführen, damit der Autostart die aktuelle Fassung nutzt.
 
 **Neu anfangen (alles zurücksetzen):** Server stoppen (`bash scripts/https.sh stop`
 oder `Strg + C`), `rm -rf data` ausführen und neu starten. Dann erscheint wieder
@@ -809,13 +865,14 @@ kleeblatt/
   holidays.py             OpenHolidays-Abruf, Cache, Ausfallsicherheit
   backup.py               Automatische Sicherungen, Aufbewahrung, Wiederherstellen
   ical.py                 iCalendar-Export (RFC 5545) mit RRULE und Erinnerung
+  ics.py                  iCalendar-Import und externe Kalender-Abos
   recurrence.py           Wiederholungen für Termine und Aufgaben
-  family.py               Einkauf, Aufgaben, Küche, Vorrat, Kontakte, Abholplan
-  notify.py               ntfy-Erinnerungen und Hintergrund-Prüfung
+  family.py               Einkauf, Aufgaben, Küche, Vorrat, Kontakte, Abholplan, Pinnwand, Woche, Suche
+  notify.py               ntfy-Erinnerungen, Nachholen, Snooze/Erledigt, Personen-Themen
   web.py                  HTTP-Server, JSON-API, iCal-Feed, statische Dateien
 static/
   index.html, theme.js, styles.css, themes.css, app.js   Oberfläche (ohne Framework/Build)
-  hub.css, hub.js         Bereiche Heute, Einkauf, Aufgaben, Küche, Familie
+  hub.css, hub.js         Bereiche Heute, Woche, Einkauf, Aufgaben, Küche, Familie, Suche
   sw.js, manifest.webmanifest      PWA-Hülle und App-Manifest
   icons/                           App-Icons
 scripts/
@@ -846,7 +903,14 @@ brauchen das Session-Cookie):
 | `GET/POST` | `/api/events?start=YYYY-MM-DD&end=YYYY-MM-DD` | Termine lesen/anklegen (mit Wiederholung/Erinnerung) |
 | `PUT/DELETE` | `/api/events/<id>` | Termin ändern/löschen |
 | `GET` | `/api/holidays?year=2026[&state=BY]` | Feiertage und Schulferien |
-| `GET` | `/api/today?date=YYYY-MM-DD` | Heute-Übersicht |
+| `GET` | `/api/today?date=YYYY-MM-DD` | Heute-Übersicht inkl. Pinnwand und fälliger Erinnerungen |
+| `GET` | `/api/sync` | Live-Abgleich (Versionszähler) |
+| `GET` | `/api/week?start=YYYY-MM-DD` | Wochenansicht (Termine, Essen, Abholung, Aufgaben) |
+| `GET` | `/api/search?q=…[&scope=…][&memberId=…]` | Globale Suche |
+| `GET/POST/PUT/DELETE` | `/api/notes[/<id>]` | Pinnwand |
+| `POST` | `/api/reminders/actions` | Erinnerung später/erledigt/wieder öffnen |
+| `POST` | `/api/calendar/import` | `.ics`-Datei importieren |
+| `GET/POST/DELETE` | `/api/calendar/subscriptions[/<id>[/refresh]]` | Externe Kalender-Abos |
 | `GET` | `/api/shopping` | Listen, Märkte, Artikel, Zuletzt gekauft |
 | `POST/PUT/DELETE` | `/api/shopping/lists[/<id>]` | Einkaufslisten |
 | `POST/PUT/DELETE` | `/api/shopping/items[/<id>]` | Artikel (Abhaken, Preisnotiz, Markt, Wiederholung) |
@@ -854,12 +918,14 @@ brauchen das Session-Cookie):
 | `POST/PUT/DELETE` | `/api/stores[/<id>]` | Lieblingsmärkte |
 | `GET/POST/PUT/DELETE` | `/api/tasks[/<id>]`, `/api/tasks/<id>/toggle` | Aufgaben und Müllabfuhr |
 | `GET` | `/api/kitchen?start=…&end=…` | Rezepte, Wochenplan, Listen |
+| `GET` | `/api/kitchen/suggestions` | Kochvorschläge aus dem Vorrat |
+| `POST` | `/api/kitchen/suggestions/<id>/to-shopping` | Fehlende Zutaten auf die Einkaufsliste |
 | `POST/PUT/DELETE` | `/api/recipes[/<id>]`, `/api/recipes/<id>/to-shopping` | Rezepte und Zutaten auf die Liste |
 | `POST/PUT/DELETE` | `/api/plan[/<id>]`, `/api/plan/week-to-shopping` | Wochenplan |
 | `GET/POST/PUT/DELETE` | `/api/pantry[/<id>]` | Vorrat |
 | `GET` | `/api/family` | Kontakte und Abholplan |
 | `POST/PUT/DELETE` | `/api/contacts[/<id>]`, `/api/pickups[/<id>]` | Kontakte und Abholungen |
-| `GET/PUT` | `/api/reminders`, `POST /api/reminders/test` | ntfy-Einstellungen und Testnachricht |
+| `GET/PUT` | `/api/reminders`, `POST /api/reminders/test` | ntfy-Einstellungen (inkl. Personen-Themen, Fehlerstatus) und Testnachricht |
 | `GET` | `/api/off/product/<barcode>` | Produktdaten von Open Food Facts (Barcode) |
 | `POST` | `/api/calendar-token/regenerate` | Abo-Token erneuern |
 | `GET` | `/api/backups` | Sicherungen auflisten |

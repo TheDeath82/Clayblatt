@@ -52,6 +52,20 @@
     kitchenError: '',
     kitchenTab: 'plan',
     weekStart: '',
+    calWeekStart: '',
+    week: null,
+    weekError: '',
+    weekLoading: false,
+    searchQuery: '',
+    searchScope: 'all',
+    searchMemberId: '',
+    searchResult: null,
+    searchError: '',
+    searchLoading: false,
+    searchRan: false,
+    suggestions: null,
+    syncNotice: '',
+    nextTempTaskId: 0,
     planAddDate: '',
     recipeFormOpen: false,
     recipeEditId: null,
@@ -331,13 +345,37 @@
   function queueToggle(itemId, checked) {
     var next = [];
     for (var i = 0; i < S.outbox.length; i++) {
-      if (S.outbox[i].itemId !== itemId) {
+      var isSame = (S.outbox[i].kind || 'shopping-toggle') === 'shopping-toggle' && S.outbox[i].itemId === itemId;
+      if (!isSame) {
         next.push(S.outbox[i]);
       }
     }
-    next.push({ itemId: itemId, checked: !!checked });
+    next.push({ kind: 'shopping-toggle', itemId: itemId, checked: !!checked });
     S.outbox = next;
     saveOutbox();
+  }
+
+  function queueOutbox(action) {
+    S.outbox.push(action);
+    saveOutbox();
+  }
+
+  function nextTempTaskId() {
+    S.nextTempTaskId++;
+    return -Math.floor(Date.now() / 1000) - S.nextTempTaskId;
+  }
+
+  function isTaskPending(id) {
+    if (id < 0) {
+      return true;
+    }
+    for (var i = 0; i < S.outbox.length; i++) {
+      var action = S.outbox[i];
+      if ((action.kind === 'task-toggle' || action.kind === 'task-delete' || action.kind === 'task-save') && action.taskId === id) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function flushOutbox() {
@@ -345,14 +383,57 @@
       return Promise.resolve();
     }
     var action = S.outbox[0];
-    return request('PUT', '/api/shopping/items/' + action.itemId, { checked: action.checked }).then(function () {
+    var kind = action.kind || 'shopping-toggle';
+    var method;
+    var url;
+    var body;
+    if (kind === 'shopping-toggle') {
+      method = 'PUT';
+      url = '/api/shopping/items/' + action.itemId;
+      body = { checked: action.checked };
+    } else if (kind === 'task-toggle') {
+      method = 'POST';
+      url = '/api/tasks/' + action.taskId + '/toggle';
+      body = {};
+    } else if (kind === 'task-save') {
+      method = action.taskId ? 'PUT' : 'POST';
+      url = action.taskId ? '/api/tasks/' + action.taskId : '/api/tasks';
+      body = action.payload;
+    } else if (kind === 'task-delete') {
+      method = 'DELETE';
+      url = '/api/tasks/' + action.taskId;
+      body = undefined;
+    } else {
       S.outbox.shift();
+      saveOutbox();
+      return flushOutbox();
+    }
+    return request(method, url, body).then(function (data) {
+      S.outbox.shift();
+      if (kind === 'task-save' && !action.taskId && data && data.id) {
+        var newId = data.id;
+        for (var i = 0; i < S.outbox.length; i++) {
+          if (S.outbox[i].taskId === action.tempId) {
+            S.outbox[i].taskId = newId;
+          }
+          if (S.outbox[i].tempId === action.tempId) {
+            S.outbox[i].taskId = newId;
+          }
+        }
+      }
       saveOutbox();
       return flushOutbox();
     }, function (err) {
       if (err && err.status === 404) {
         S.outbox.shift();
         saveOutbox();
+        S.syncNotice = 'Ein Eintrag wurde inzwischen auf einem anderen Gerät geändert oder gelöscht.';
+        return flushOutbox();
+      }
+      if (err && err.status === 400) {
+        S.outbox.shift();
+        saveOutbox();
+        S.syncNotice = err.message || 'Eine Offline-Änderung wurde vom Server abgelehnt.';
         return flushOutbox();
       }
       throw err;
@@ -365,8 +446,16 @@
 
   function isEditing() {
     var el = document.activeElement;
-    if (el && S.root && S.root.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
-      return true;
+    if (el && S.root && S.root.contains(el)) {
+      if (el.tagName === 'TEXTAREA') {
+        return true;
+      }
+      if (el.tagName === 'INPUT') {
+        var type = String(el.getAttribute('type') || 'text').toLowerCase();
+        if (['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].indexOf(type) === -1) {
+          return true;
+        }
+      }
     }
     return !!S.scanOpen;
   }
@@ -387,7 +476,7 @@
     });
   }
 
-  function loadSection(section, soft) {
+  function loadSectionNow(section, soft) {
     if (section === 'heute') {
       loadToday(soft);
     } else if (section === 'shopping') {
@@ -398,7 +487,26 @@
       loadKitchen(soft);
     } else if (section === 'family') {
       loadFamily(soft);
+    } else if (section === 'week') {
+      loadWeek(soft);
     }
+  }
+
+  function loadSection(section, soft) {
+    // Wartende Offline-Änderungen immer zuerst versuchen. War S.offline nur
+    // kurz gesetzt, holt bereits der nächste Ladevorgang die Outbox nach.
+    if (S.outbox.length) {
+      flushOutbox().then(function () {
+        loadSectionNow(section, soft);
+      }, function (err) {
+        if (err && err.network) {
+          S.offline = true;
+        }
+        loadSectionNow(section, soft);
+      });
+      return;
+    }
+    loadSectionNow(section, soft);
   }
 
   function mount(section) {
@@ -421,12 +529,33 @@
     if (!S.section) {
       return;
     }
+    if (!S.appLoaded) {
+      loadSection(S.section, true);
+      return;
+    }
+    S.appLoaded = false;
+    ensureMembers().then(function () {
+      if (S.section) {
+        loadSection(S.section, true);
+      }
+    });
+  }
+
+  function reconnect() {
+    S.offline = false;
+    S.appLoaded = false;
+    S.syncNotice = '';
+    ensureMembers().then(function () {
+      if (!isEditing()) {
+        paint();
+      }
+    });
     loadSection(S.section, true);
   }
 
   function clear() {
     stopScan();
-    var keys = [OUTBOX_KEY, LIST_KEY, cacheKey('today'), cacheKey('shopping'), cacheKey('tasks'), cacheKey('kitchen'), cacheKey('pantry'), cacheKey('family'), cacheKey('members')];
+    var keys = [OUTBOX_KEY, LIST_KEY, cacheKey('today'), cacheKey('shopping'), cacheKey('tasks'), cacheKey('kitchen'), cacheKey('pantry'), cacheKey('family'), cacheKey('members'), cacheKey('week'), cacheKey('suggestions'), cacheKey('reminders')];
     for (var i = 0; i < keys.length; i++) {
       storageRemove(keys[i]);
     }
@@ -437,6 +566,11 @@
     S.pantry = [];
     S.family = null;
     S.reminders = null;
+    S.week = null;
+    S.suggestions = null;
+    S.searchResult = null;
+    S.searchRan = false;
+    S.syncNotice = '';
     S.members = [];
     S.appLoaded = false;
     S.outbox = [];
@@ -446,6 +580,11 @@
   function paint() {
     if (!S.root) {
       return;
+    }
+    var activeId = '';
+    var activeEl = document.activeElement;
+    if (activeEl && activeEl.id && S.root.contains(activeEl)) {
+      activeId = activeEl.id;
     }
     var html = '';
     if (S.section === 'heute') {
@@ -458,6 +597,10 @@
       html = renderKitchen();
     } else if (S.section === 'family') {
       html = renderFamily();
+    } else if (S.section === 'week') {
+      html = renderWeek();
+    } else if (S.section === 'search') {
+      html = renderSearch();
     }
     S.root.innerHTML = html;
     if (S.focusId) {
@@ -470,6 +613,15 @@
           /* ignorieren */
         }
       }
+    } else if (activeId) {
+      var keep = byId(activeId);
+      if (keep) {
+        try {
+          keep.focus();
+        } catch (err) {
+          /* ignorieren */
+        }
+      }
     }
     if (S.section === 'shopping' && S.scanOpen && S.scanStream) {
       attachStreamToVideo();
@@ -477,14 +629,18 @@
   }
 
   function offlineBanner() {
-    if (!S.offline) {
-      return '';
+    var html = '';
+    if (S.offline) {
+      var extra = '';
+      if (S.section === 'shopping' || S.section === 'tasks' || S.section === 'week' || S.section === 'heute') {
+        extra = ' Änderungen werden gespeichert und übertragen, sobald Verbindung da ist' + (S.outbox.length ? ' (' + S.outbox.length + ' wartet)' : '') + '.';
+      }
+      html += '<div class="hub-banner is-offline">' + icon('info') + '<span>Offline: Du siehst den gespeicherten Stand.' + extra + '</span></div>';
     }
-    var extra = '';
-    if (S.section === 'shopping') {
-      extra = ' Abhaken geht trotzdem und wird später übertragen' + (S.outbox.length ? ' (' + S.outbox.length + ' wartet)' : '') + '.';
+    if (S.syncNotice) {
+      html += '<div class="hub-banner is-warn">' + icon('info') + '<span>' + esc(S.syncNotice) + '</span><button type="button" class="btn btn-outline btn-sm" data-hub="dismiss-notice">OK</button></div>';
     }
-    return '<div class="hub-banner is-offline">' + icon('info') + '<span>Offline: Du siehst den gespeicherten Stand.' + extra + '</span></div>';
+    return html;
   }
 
   function errorBanner(message) {
@@ -607,8 +763,11 @@
       return html + (S.todayError ? '' : loadingCard('Heute wird geladen …'));
     }
 
-    // Termine
+    // Termine (inklusive noch nicht übertragener Offline-Termine)
     var events = t.events || [];
+    if (window.KleeblattApp && window.KleeblattApp.eventOverlay) {
+      events = window.KleeblattApp.eventOverlay(events, day, day);
+    }
     var eventsHtml = '';
     if (!events.length) {
       eventsHtml = '<div class="hub-empty">Keine Termine heute.</div>';
@@ -690,8 +849,78 @@
       }
     }
 
+    // Erinnerungen
+    var reminders = t.reminders || [];
+    var remindersHtml = '';
+    for (var ri = 0; ri < reminders.length; ri++) {
+      var reminder = reminders[ri];
+      var when = '';
+      if (reminder.dueAt) {
+        var dueDate = String(reminder.dueAt).slice(0, 10);
+        var dueTime = String(reminder.dueAt).slice(11, 16);
+        when = dueDate === day ? ('heute' + (dueTime ? ' ' + dueTime : '')) : (formatShort(dueDate) + (dueTime ? ' ' + dueTime : ''));
+      }
+      remindersHtml += '<div class="hub-reminder-row">' +
+        '<div class="hub-task-body"><div class="hub-task-title">' + esc(reminder.title) + '</div>' +
+        '<div class="hub-task-meta"><span class="hub-badge is-warn">' + esc(when || 'fällig') + '</span><span class="hub-muted">' + esc(reminder.message || '') + '</span></div></div>' +
+        '<div class="shop-item-actions">' +
+          '<button type="button" class="btn btn-outline btn-sm" data-hub="reminder-snooze" data-key="' + esc(reminder.key) + '"' + (S.offline ? ' disabled' : '') + ' title="In 10 Minuten noch einmal erinnern">Später</button>' +
+          '<button type="button" class="mini-btn" data-hub="reminder-done" data-key="' + esc(reminder.key) + '" aria-label="Erinnerung erledigt" title="Erledigt"' + (S.offline ? ' disabled' : '') + '>' + icon('check') + '</button>' +
+        '</div>' +
+      '</div>';
+    }
+    var remindersCard = reminders.length
+      ? '<section class="hub-card"><div class="hub-card-head"><h3>Erinnerungen</h3><span class="hub-muted">' + reminders.length + ' fällig</span></div>' + remindersHtml + '</section>'
+      : '';
+
+    // Pinnwand
+    var notes = t.notes || [];
+    var defaultAuthorId = null;
+    if (S.who) {
+      for (var wa = 0; wa < S.members.length; wa++) {
+        if (S.members[wa].name === S.who) {
+          defaultAuthorId = S.members[wa].id;
+        }
+      }
+    }
+    var notesHtml = '';
+    if (!notes.length) {
+      notesHtml = '<div class="hub-empty">Noch keine Nachrichten an der Pinnwand.</div>';
+    } else {
+      for (var ni = 0; ni < notes.length; ni++) {
+        var note = notes[ni];
+        notesHtml += '<div class="hub-note-row' + (note.seenAt ? '' : ' is-new') + '">' +
+          '<div class="hub-note-body"><div class="hub-note-text">' + esc(note.text) + '</div>' +
+          '<div class="hub-note-meta">' + (!note.seenAt ? '<span class="hub-badge is-warn">Neu</span>' : '') +
+            memberChip(note.authorId, note.authorName, note.authorColor) +
+            (note.targetName ? '<span class="hub-muted">für ' + esc(note.targetName) + '</span>' : '') +
+          '</div></div>' +
+          '<div class="shop-item-actions">' +
+            (!note.seenAt ? '<button type="button" class="btn btn-outline btn-sm" data-hub="note-seen" data-id="' + note.id + '"' + (S.offline ? ' disabled' : '') + '>' + icon('check') + 'Gesehen</button>' : '') +
+            '<button type="button" class="mini-btn" data-hub="note-done" data-id="' + note.id + '" aria-label="Notiz erledigt" title="Erledigt"' + (S.offline ? ' disabled' : '') + '>' + icon('check') + '</button>' +
+            '<button type="button" class="mini-btn is-danger" data-hub="note-delete" data-id="' + note.id + '" aria-label="Notiz löschen" title="Löschen"' + (S.offline ? ' disabled' : '') + '>' + icon('trash') + '</button>' +
+          '</div>' +
+        '</div>';
+      }
+    }
+    var disNote = S.offline ? ' disabled' : '';
+    var notesCard = '<section class="hub-card hub-notes-card">' +
+      '<div class="hub-card-head"><h3>Pinnwand</h3><span class="hub-muted">' + notes.length + ' offen</span></div>' +
+      '<form class="hub-note-form" data-hub-form="add-note">' +
+        '<div class="hub-form-grid">' +
+          '<input class="input hub-span-2" id="hub-note-text" type="text" maxlength="300" placeholder="Kurze Nachricht für die Pinnwand …" autocomplete="off"' + disNote + '>' +
+          '<select class="select" id="hub-note-author" aria-label="Von"' + disNote + '>' + memberSelectHtml(defaultAuthorId, 'Von: ohne Name') + '</select>' +
+          '<select class="select" id="hub-note-target" aria-label="Für"' + disNote + '>' + memberSelectHtml(null, 'Für: alle') + '</select>' +
+        '</div>' +
+        '<div class="hub-form-actions"><button type="submit" class="btn btn-primary btn-sm"' + disNote + '>' + icon('plus') + 'Anpinnen</button></div>' +
+      '</form>' +
+      notesHtml +
+    '</section>';
+
     return html +
       '<div class="hub-grid">' +
+        notesCard +
+        remindersCard +
         '<section class="hub-card"><div class="hub-card-head"><h3>Termine</h3><button type="button" class="hub-link-btn" data-hub="go" data-section="calendar">Kalender ' + icon('arrow-right') + '</button></div>' + eventsHtml + '</section>' +
         '<section class="hub-card"><div class="hub-card-head"><h3>Aufgaben</h3><button type="button" class="hub-link-btn" data-hub="go" data-section="tasks">Alle ' + icon('arrow-right') + '</button></div>' + tasksHtml + '</section>' +
         '<section class="hub-card"><div class="hub-card-head"><h3>Müllabfuhr</h3><button type="button" class="hub-link-btn" data-hub="go" data-section="tasks">Alle ' + icon('arrow-right') + '</button></div>' + trashHtml + '</section>' +
@@ -1619,14 +1848,17 @@
     if (task.reminderTime) {
       meta += '<span class="hub-muted hub-reminder-note">' + icon('bell') + esc(task.reminderTime) + (task.remindDayBefore ? ' am Vortag' : '') + '</span>';
     }
+    if (isTaskPending(task.id)) {
+      meta += '<span class="hub-badge is-warn">wird übertragen</span>';
+    }
     return '<div class="hub-task-row' + (task.done ? ' is-done' : '') + '">' +
       '<button type="button" class="hub-check' + (task.done ? ' is-checked' : '') + '" data-hub="toggle-task" data-id="' + task.id + '" aria-label="' + esc(task.title) + (task.done ? ' wieder öffnen' : ' erledigt') + '" title="' + (task.done ? 'Wieder öffnen' : 'Erledigt') + '">' + icon('check') + '</button>' +
       '<div class="hub-task-body"><div class="hub-task-title">' + esc(task.title) + '</div>' +
       (task.note ? '<div class="hub-task-note">' + esc(task.note) + '</div>' : '') +
       '<div class="hub-task-meta">' + meta + '</div></div>' +
       '<div class="shop-item-actions">' +
-        '<button type="button" class="mini-btn" data-hub="task-edit" data-id="' + task.id + '" aria-label="' + esc(task.title) + ' bearbeiten" title="Bearbeiten"' + (S.offline ? ' disabled' : '') + '>' + icon('edit') + '</button>' +
-        '<button type="button" class="mini-btn is-danger" data-hub="task-delete" data-id="' + task.id + '" aria-label="' + esc(task.title) + ' löschen" title="Löschen"' + (S.offline ? ' disabled' : '') + '>' + icon('trash') + '</button>' +
+        '<button type="button" class="mini-btn" data-hub="task-edit" data-id="' + task.id + '" aria-label="' + esc(task.title) + ' bearbeiten" title="Bearbeiten">' + icon('edit') + '</button>' +
+        '<button type="button" class="mini-btn is-danger" data-hub="task-delete" data-id="' + task.id + '" aria-label="' + esc(task.title) + ' löschen" title="Löschen">' + icon('trash') + '</button>' +
       '</div>' +
     '</div>';
   }
@@ -1652,7 +1884,7 @@
         '<input class="input hub-span-2" id="hub-task-note" type="text" maxlength="500" placeholder="Notiz (optional)" value="' + esc(task.note || '') + '" autocomplete="off">' +
       '</div>' +
       '<p class="hub-hint">Erinnerungen kommen per ntfy (einzurichten unter Familie → Erinnerungen). Bei Müllabfuhr zum Beispiel 18:00 Uhr am Vortag.</p>' +
-      '<div class="hub-form-actions"><button type="submit" class="btn btn-primary btn-sm"' + (S.offline ? ' disabled' : '') + '>Speichern</button><button type="button" class="btn btn-ghost btn-sm" data-hub="task-cancel">Abbrechen</button></div>' +
+      '<div class="hub-form-actions"><button type="submit" class="btn btn-primary btn-sm">Speichern</button><button type="button" class="btn btn-ghost btn-sm" data-hub="task-cancel">Abbrechen</button></div>' +
     '</form>';
   }
 
@@ -1742,10 +1974,218 @@
     paint();
   }
 
-  function submitTaskForm(form, id) {
-    if (!requireOnline()) {
+  function addTaskRepeat(day, unit, every) {
+    every = Math.max(1, parseInt(every, 10) || 1);
+    var x = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+    if (unit === 'day') {
+      x.setDate(x.getDate() + every);
+    } else if (unit === 'week') {
+      x.setDate(x.getDate() + 7 * every);
+    } else if (unit === 'month') {
+      x.setMonth(x.getMonth() + every);
+    } else if (unit === 'year') {
+      x.setFullYear(x.getFullYear() + every);
+    }
+    return x;
+  }
+
+  function applyOptimisticTaskToggle(task) {
+    if (task.done) {
+      task.done = false;
+      task.doneAt = null;
       return;
     }
+    if (task.repeatUnit) {
+      var today = todayDate();
+      var base = task.dueDate ? parseIso(task.dueDate) : todayDate();
+      var next = addTaskRepeat(base, task.repeatUnit, task.repeatEvery || 1);
+      var guard = 0;
+      while (next <= today && guard < 1000) {
+        next = addTaskRepeat(next, task.repeatUnit, task.repeatEvery || 1);
+        guard++;
+      }
+      task.dueDate = isoDate(next);
+      task.lastDoneAt = nowIso();
+      task.done = false;
+      task.doneAt = null;
+    } else {
+      task.done = true;
+      task.doneAt = nowIso();
+      task.lastDoneAt = task.doneAt;
+    }
+  }
+
+  function collectTaskCopies(id) {
+    var refs = [];
+    function add(list) {
+      if (!list) { return; }
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === id && refs.indexOf(list[i]) === -1) {
+          refs.push(list[i]);
+        }
+      }
+    }
+    add(S.tasks && S.tasks.tasks);
+    add(S.today && S.today.tasks);
+    add(S.today && S.today.trash);
+    add(S.week && S.week.tasks);
+    return refs;
+  }
+
+  function pruneTodayLocal() {
+    if (!S.today) {
+      return;
+    }
+    var day = todayIso();
+    var tomorrow = isoDate(addDays(todayDate(), 1));
+    S.today.tasks = (S.today.tasks || []).filter(function (t) {
+      return !t.done && t.dueDate && t.dueDate <= day;
+    });
+    S.today.trash = (S.today.trash || []).filter(function (t) {
+      return !t.done && t.dueDate && t.dueDate <= tomorrow;
+    });
+  }
+
+  function saveTaskCaches() {
+    if (S.tasks) {
+      cacheSave('tasks', S.tasks);
+    }
+    if (S.today) {
+      cacheSave('today', { date: S.today.date, data: S.today });
+    }
+    if (S.week) {
+      cacheSave('week', S.week);
+    }
+  }
+
+  function applyTaskFields(task, payload) {
+    task.title = payload.title;
+    task.note = payload.note;
+    task.memberId = payload.memberId;
+    task.dueDate = payload.dueDate;
+    task.repeatUnit = payload.repeatUnit;
+    task.repeatEvery = payload.repeatEvery;
+    task.reminderTime = payload.reminderTime;
+    task.remindDayBefore = payload.remindDayBefore;
+    task.category = payload.category;
+    var member = findMember(payload.memberId);
+    task.memberName = member ? member.name : '';
+    task.memberColor = member ? member.color : '';
+    task.updatedAt = nowIso();
+  }
+
+  function buildLocalTask(payload, id) {
+    var member = findMember(payload.memberId);
+    var stamp = nowIso();
+    return {
+      id: id,
+      title: payload.title,
+      note: payload.note,
+      memberId: payload.memberId,
+      memberName: member ? member.name : '',
+      memberColor: member ? member.color : '',
+      dueDate: payload.dueDate,
+      repeatUnit: payload.repeatUnit,
+      repeatEvery: payload.repeatEvery,
+      reminderTime: payload.reminderTime,
+      remindDayBefore: payload.remindDayBefore,
+      category: payload.category,
+      done: false,
+      doneAt: null,
+      lastDoneAt: null,
+      createdAt: stamp,
+      updatedAt: stamp
+    };
+  }
+
+  function saveTaskOffline(id, payload) {
+    if (id) {
+      if (id < 0) {
+        var queued = false;
+        for (var i = 0; i < S.outbox.length; i++) {
+          if (S.outbox[i].kind === 'task-save' && S.outbox[i].tempId === id) {
+            S.outbox[i].payload = payload;
+            queued = true;
+          }
+        }
+        if (!queued) {
+          queueOutbox({ kind: 'task-save', taskId: id, payload: payload });
+        } else {
+          saveOutbox();
+        }
+      } else {
+        queueOutbox({ kind: 'task-save', taskId: id, payload: payload });
+      }
+      var copies = collectTaskCopies(id);
+      for (var c = 0; c < copies.length; c++) {
+        applyTaskFields(copies[c], payload);
+      }
+    } else {
+      var tempId = nextTempTaskId();
+      queueOutbox({ kind: 'task-save', tempId: tempId, taskId: null, payload: payload });
+      if (!S.tasks) {
+        S.tasks = { tasks: [], weekDone: [] };
+      }
+      S.tasks.tasks.unshift(buildLocalTask(payload, tempId));
+    }
+    S.taskFormOpen = false;
+    S.taskEditId = null;
+    saveTaskCaches();
+    paint();
+    toast('Offline gespeichert – wird übertragen, sobald Verbindung da ist.');
+  }
+
+  function toggleTaskOffline(id) {
+    var copies = collectTaskCopies(id);
+    if (!copies.length) {
+      return;
+    }
+    for (var i = 0; i < copies.length; i++) {
+      applyOptimisticTaskToggle(copies[i]);
+    }
+    queueOutbox({ kind: 'task-toggle', taskId: id });
+    pruneTodayLocal();
+    saveTaskCaches();
+    paint();
+    toast('Offline erledigt – wird übertragen, sobald Verbindung da ist.');
+  }
+
+  function deleteTaskOffline(id) {
+    if (id < 0) {
+      var kept = [];
+      for (var i = 0; i < S.outbox.length; i++) {
+        var a = S.outbox[i];
+        var isTempSave = a.kind === 'task-save' && a.tempId === id;
+        var isRelated = (a.kind === 'task-toggle' || a.kind === 'task-delete' || a.kind === 'task-save') && a.taskId === id;
+        if (!isTempSave && !isRelated) {
+          kept.push(a);
+        }
+      }
+      S.outbox = kept;
+      saveOutbox();
+    } else {
+      queueOutbox({ kind: 'task-delete', taskId: id });
+    }
+    if (S.tasks) {
+      S.tasks.tasks = S.tasks.tasks.filter(function (t) { return t.id !== id; });
+    }
+    if (S.today) {
+      S.today.tasks = (S.today.tasks || []).filter(function (t) { return t.id !== id; });
+      S.today.trash = (S.today.trash || []).filter(function (t) { return t.id !== id; });
+    }
+    if (S.week) {
+      S.week.tasks = (S.week.tasks || []).filter(function (t) { return t.id !== id; });
+    }
+    if (S.taskEditId === id) {
+      S.taskFormOpen = false;
+      S.taskEditId = null;
+    }
+    saveTaskCaches();
+    paint();
+    toast('Offline gelöscht – wird übertragen, sobald Verbindung da ist.');
+  }
+
+  function submitTaskForm(form, id) {
     var title = byId('hub-task-title').value.trim();
     if (!title) {
       toast('Bitte einen Titel eingeben.');
@@ -1776,9 +2216,14 @@
     if (category === 'trash' && payload.remindDayBefore && !payload.reminderTime) {
       payload.reminderTime = '18:00';
     }
+    if (S.offline) {
+      saveTaskOffline(id, payload);
+      return;
+    }
     var btn = form.querySelector('[type="submit"]');
     if (btn) { btn.disabled = true; }
     request(id ? 'PUT' : 'POST', id ? '/api/tasks/' + id : '/api/tasks', payload).then(function (data) {
+      S.offline = false;
       S.tasks = data;
       cacheSave('tasks', data);
       S.taskFormOpen = false;
@@ -1786,6 +2231,11 @@
       paint();
       toast(category === 'trash' ? 'Müllabfuhr gespeichert.' : 'Aufgabe gespeichert.');
     }, function (err) {
+      if (err && err.network) {
+        S.offline = true;
+        saveTaskOffline(id, payload);
+        return;
+      }
       if (btn) { btn.disabled = false; }
       handleError(err);
     });
@@ -1813,20 +2263,22 @@
   }
 
   function toggleTask(id) {
-    if (!requireOnline()) {
+    var before = findTaskEverywhere(id);
+    if (S.offline) {
+      toggleTaskOffline(id);
       return;
     }
-    var before = findTaskEverywhere(id);
     request('POST', '/api/tasks/' + id + '/toggle', {}).then(function (data) {
+      S.offline = false;
       var after = null;
       for (var i = 0; i < data.tasks.length; i++) {
         if (data.tasks[i].id === id) {
           after = data.tasks[i];
         }
       }
+      S.tasks = data;
+      cacheSave('tasks', data);
       if (S.section === 'tasks') {
-        S.tasks = data;
-        cacheSave('tasks', data);
         paint();
         if (after) {
           if (after.done && (!before || !before.done)) {
@@ -1837,27 +2289,49 @@
         }
       } else if (S.section === 'heute') {
         loadToday(false);
+      } else if (S.section === 'week') {
+        loadWeek(false);
       }
-    }, handleError);
+    }, function (err) {
+      if (err && err.network) {
+        S.offline = true;
+        toggleTaskOffline(id);
+        return;
+      }
+      handleError(err);
+    });
   }
 
   function deleteTask(id) {
-    if (!requireOnline()) {
-      return;
-    }
     if (!window.confirm('Diesen Eintrag wirklich löschen?')) {
       return;
     }
+    if (S.offline) {
+      deleteTaskOffline(id);
+      return;
+    }
     request('DELETE', '/api/tasks/' + id).then(function (data) {
+      S.offline = false;
       S.tasks = data;
       cacheSave('tasks', data);
       if (S.taskEditId === id) {
         S.taskFormOpen = false;
         S.taskEditId = null;
       }
-      paint();
+      if (S.section === 'week') {
+        loadWeek(false);
+      } else {
+        paint();
+      }
       toast('Eintrag gelöscht.');
-    }, handleError);
+    }, function (err) {
+      if (err && err.network) {
+        S.offline = true;
+        deleteTaskOffline(id);
+        return;
+      }
+      handleError(err);
+    });
   }
 
   /* ------------------------------------------------------------------ */
@@ -1869,15 +2343,18 @@
     var end = isoDate(addDays(parseIso(start), 6));
     return Promise.all([
       request('GET', '/api/kitchen?start=' + start + '&end=' + end),
-      request('GET', '/api/pantry')
+      request('GET', '/api/pantry'),
+      request('GET', '/api/kitchen/suggestions')
     ]).then(function (results) {
       S.offline = false;
       S.kitchenError = '';
       S.kitchen = results[0];
       S.kitchen.weekStart = start;
       S.pantry = results[1].items || [];
+      S.suggestions = results[2];
       cacheSave('kitchen', S.kitchen);
       cacheSave('pantry', S.pantry);
+      cacheSave('suggestions', S.suggestions);
       if (!soft || !isEditing()) {
         paint();
       }
@@ -1902,6 +2379,10 @@
         var pantryCache = cacheLoad('pantry');
         if (pantryCache && pantryCache.data) {
           S.pantry = pantryCache.data;
+        }
+        var suggestCache = cacheLoad('suggestions');
+        if (suggestCache && suggestCache.data) {
+          S.suggestions = suggestCache.data;
         }
         if (!soft || !isEditing()) {
           paint();
@@ -2215,9 +2696,72 @@
     return html + (listSelect ? '<div class="recipe-list-select"><span class="hub-hint">Auf die Liste:</span>' + listSelect + '</div>' : '') + '</section>';
   }
 
+  function renderSuggestionsTab() {
+    var data = S.suggestions;
+    var html = '<section class="hub-card"><div class="hub-card-head"><h3>Was kochen?</h3>' +
+      (data && typeof data.pantryCount === 'number' ? '<span class="hub-muted">' + data.pantryCount + ' im Vorrat' + (data.expiringCount ? ' · ' + data.expiringCount + ' bald fällig' : '') + '</span>' : '') +
+      '</div>';
+    if (!data) {
+      return html + '<div class="hub-empty">Kochvorschläge werden geladen …</div></section>';
+    }
+    var suggestions = data.suggestions || [];
+    if (!suggestions.length) {
+      return html + '<div class="hub-empty">Noch keine Vorschläge. Lege unter Rezepte Gerichte mit Zutaten an und trage ein, was im Vorrat ist.</div></section>';
+    }
+    html += '<p class="hub-hint">Vorschläge vergleichen die Zutaten eurer Rezepte mit dem Vorrat. Bald ablaufende Lebensmittel werden zuerst genannt.</p>';
+    var lists = (S.kitchen && S.kitchen.lists) || [];
+    var listSelect = '';
+    if (lists.length) {
+      listSelect = '<select class="select" id="hub-suggest-list" aria-label="Einkaufsliste">';
+      for (var l = 0; l < lists.length; l++) {
+        listSelect += '<option value="' + lists[l].id + '">' + esc(lists[l].name) + '</option>';
+      }
+      listSelect += '</select>';
+    }
+    for (var i = 0; i < suggestions.length; i++) {
+      var s = suggestions[i];
+      var expiring = s.expiring || [];
+      var missing = s.missing || [];
+      var have = s.have || [];
+      html += '<div class="suggest-card">' +
+        '<div class="suggest-head"><div class="suggest-title">' + esc(s.title) + (s.url ? ' <a class="suggest-link" href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(linkHost(s.url)) + '</a>' : '') + '</div>' +
+        '<span class="hub-badge' + (s.missing && s.missing.length ? ' is-warn' : ' is-info') + '">' + esc(s.matchPercent) + ' %</span></div>' +
+        '<div class="suggest-meter"><span style="width:' + Math.max(0, Math.min(100, s.matchPercent || 0)) + '%"></span></div>';
+      if (expiring.length) {
+        var expNames = [];
+        for (var ex = 0; ex < expiring.length; ex++) {
+          expNames.push(expiring[ex].name + (expiring[ex].expiresOn ? ' (' + formatShort(expiring[ex].expiresOn) + ')' : ''));
+        }
+        html += '<div class="hub-banner is-warn">' + icon('info') + '<span>Bald verbrauchen: ' + esc(expNames.join(', ')) + '</span></div>';
+      }
+      if (s.canCook) {
+        html += '<div class="hub-banner is-ok">' + icon('check') + '<span>Alles vorhanden – ihr könnt loskochen.</span></div>';
+      } else {
+        var missNames = [];
+        for (var m = 0; m < missing.length; m++) {
+          var parts = [];
+          if (missing[m].quantity) { parts.push(missing[m].quantity); }
+          if (missing[m].unit) { parts.push(missing[m].unit); }
+          parts.push(missing[m].name);
+          missNames.push(parts.join(' '));
+        }
+        html += '<div class="suggest-missing"><strong>Fehlt noch (' + missing.length + '):</strong> ' + esc(missNames.join(', ')) + '</div>';
+        if (have.length) {
+          var haveNames = [];
+          for (var h = 0; h < have.length; h++) { haveNames.push(have[h].name); }
+          html += '<div class="suggest-have">Vorhanden: ' + esc(haveNames.join(', ')) + '</div>';
+        }
+        var addBtn = '<button type="button" class="btn btn-outline btn-sm" data-hub="suggest-to-shopping" data-id="' + s.recipeId + '" data-select="hub-suggest-list"' + (S.offline || !lists.length ? ' disabled' : '') + '>' + icon('cart') + 'Fehlende auf die Liste</button>';
+        html += '<div class="suggest-actions">' + addBtn + (lists.length ? listSelect : '<span class="hub-hint">Lege im Einkauf zuerst eine Liste an.</span>') + '</div>';
+      }
+      html += '</div>';
+    }
+    return html + '</section>';
+  }
+
   function renderKitchen() {
     var head = sectionHead('Küche', 'Essen & Vorrat', 'Wochenplan, Rezepte und was bald weg muss.', '');
-    var html = head + hubTabs([['plan', 'Wochenplan'], ['recipes', 'Rezepte'], ['pantry', 'Vorrat']], S.kitchenTab, 'kitchen-tab') + offlineBanner() + errorBanner(S.kitchenError);
+    var html = head + hubTabs([['plan', 'Wochenplan'], ['recipes', 'Rezepte'], ['pantry', 'Vorrat'], ['suggest', 'Was kochen?']], S.kitchenTab, 'kitchen-tab') + offlineBanner() + errorBanner(S.kitchenError);
     if (!S.kitchen) {
       return html + (S.kitchenError ? '' : loadingCard('Küche wird geladen …'));
     }
@@ -2227,7 +2771,479 @@
     if (S.kitchenTab === 'pantry') {
       return html + renderPantryTab();
     }
+    if (S.kitchenTab === 'suggest') {
+      return html + renderSuggestionsTab();
+    }
     return html + renderPlanTab();
+  }
+
+  function suggestToShopping(recipeId, selectId) {
+    if (!requireOnline()) {
+      return;
+    }
+    var listId = selectListValue(selectId || 'hub-suggest-list');
+    if (!listId) {
+      toast('Bitte zuerst im Bereich Einkauf eine Liste anlegen.');
+      return;
+    }
+    request('POST', '/api/kitchen/suggestions/' + recipeId + '/to-shopping', { listId: listId }).then(function (data) {
+      var count = data.added || 0;
+      var already = data.alreadyListed || 0;
+      if (count) {
+        toast(count + ' fehlende Zutat' + (count === 1 ? '' : 'en') + ' auf die Einkaufsliste gesetzt.');
+      } else if (already) {
+        toast('Fehlende Zutaten stehen schon auf der Einkaufsliste.');
+      } else {
+        toast('Es fehlt nichts – alles ist im Vorrat.');
+      }
+      if (S.section === 'shopping') {
+        loadShopping(true);
+      }
+    }, handleError);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Wochenansicht                                                       */
+  /* ------------------------------------------------------------------ */
+
+  function calWeekStartIso() {
+    if (!S.calWeekStart) {
+      S.calWeekStart = isoDate(startOfWeekMonday(todayDate()));
+    }
+    return S.calWeekStart;
+  }
+
+  function loadWeek(soft) {
+    var start = calWeekStartIso();
+    if (!soft) {
+      S.weekLoading = true;
+      paint();
+    }
+    return request('GET', '/api/week?start=' + start).then(function (data) {
+      S.offline = false;
+      S.week = data;
+      S.weekError = '';
+      S.weekLoading = false;
+      cacheSave('week', data);
+      if (!soft || !isEditing()) {
+        paint();
+      }
+    }, function (err) {
+      S.weekLoading = false;
+      if (err && err.network) {
+        S.offline = true;
+        var cached = cacheLoad('week');
+        if (cached && cached.data && cached.data.start === start) {
+          S.week = cached.data;
+        } else if (!S.week || S.week.start !== start) {
+          S.week = null;
+        }
+        if (!soft || !isEditing()) {
+          paint();
+        }
+      } else {
+        S.weekError = err.message || 'Die Wochenansicht konnte nicht geladen werden.';
+        paint();
+      }
+    });
+  }
+
+  function weekTaskRow(task) {
+    return '<div class="hub-task-row week-task">' +
+      '<button type="button" class="hub-check" data-hub="toggle-task" data-id="' + task.id + '" aria-label="' + esc(task.title) + ' erledigt" title="Erledigt">' + icon('check') + '</button>' +
+      '<div class="hub-task-body"><div class="hub-task-title">' + esc(task.title) + '</div>' +
+      '<div class="hub-task-meta">' + (task.category === 'trash' ? '<span class="hub-badge">Müll</span>' : '') + dueBadge(task.dueDate) + memberChip(task.memberId, task.memberName, task.memberColor) + '</div></div>' +
+      '<div class="shop-item-actions"><button type="button" class="mini-btn" data-hub="shift-task" data-id="' + task.id + '" aria-label="' + esc(task.title) + ' einen Tag später" title="Einen Tag später"' + (S.offline ? ' disabled' : '') + '>' + icon('chevron-right') + '</button></div>' +
+    '</div>';
+  }
+
+  function renderWeek() {
+    var head = sectionHead('Woche', 'Woche auf einen Blick', 'Termine, Essen, Abholung und offene Aufgaben für sieben Tage.', '');
+    var html = head + offlineBanner() + errorBanner(S.weekError);
+    var start = calWeekStartIso();
+    var data = S.week && S.week.start === start ? S.week : null;
+    html += '<div class="hub-card week-nav">' +
+      '<button type="button" class="btn btn-outline btn-sm" data-hub="cal-week-prev" aria-label="Vorige Woche">' + icon('chevron-left') + 'Vorige</button>' +
+      '<strong class="week-nav-label">' + esc(weekLabel(start)) + '</strong>' +
+      '<button type="button" class="btn btn-outline btn-sm" data-hub="cal-week-current">Diese Woche</button>' +
+      '<button type="button" class="btn btn-outline btn-sm" data-hub="cal-week-next" aria-label="Nächste Woche">Nächste' + icon('chevron-right') + '</button>' +
+    '</div>';
+    if (!data) {
+      return html + (S.weekError ? '' : loadingCard('Woche wird geladen …'));
+    }
+    var today = todayIso();
+    var tasks = data.tasks || [];
+    var events = data.events || [];
+    if (window.KleeblattApp && window.KleeblattApp.eventOverlay) {
+      events = window.KleeblattApp.eventOverlay(events, start, isoDate(addDays(parseIso(start), 6)));
+    }
+    var overdue = [];
+    for (var o = 0; o < tasks.length; o++) {
+      if (!tasks[o].done && tasks[o].dueDate && tasks[o].dueDate < start) {
+        overdue.push(tasks[o]);
+      }
+    }
+    if (overdue.length) {
+      html += '<section class="hub-card week-overdue"><div class="hub-card-head"><h3>Überfällig</h3><span class="hub-badge is-warn">' + overdue.length + '</span></div>';
+      for (var oi = 0; oi < overdue.length; oi++) {
+        html += weekTaskRow(overdue[oi]);
+      }
+      html += '</section>';
+    }
+    html += '<div class="week-grid">';
+    var days = data.days || [];
+    for (var d = 0; d < days.length; d++) {
+      var day = days[d];
+      var date = day.date;
+      var dayIndex = (parseIso(date).getDay() + 6) % 7;
+      var dayEvents = [];
+      for (var e = 0; e < events.length; e++) {
+        var ev = events[e];
+        var evEnd = ev.endDate || ev.startDate;
+        if (ev.startDate <= date && evEnd >= date) {
+          dayEvents.push(ev);
+        }
+      }
+      dayEvents.sort(function (a, b) {
+        if (!!a.allDay !== !!b.allDay) { return a.allDay ? -1 : 1; }
+        return String(a.startTime || '').localeCompare(String(b.startTime || ''));
+      });
+      var dayPlan = day.plan || [];
+      var dayPickups = day.pickups || [];
+      var dayTasks = [];
+      for (var t = 0; t < tasks.length; t++) {
+        if (!tasks[t].done && tasks[t].dueDate === date) {
+          dayTasks.push(tasks[t]);
+        }
+      }
+      var hasContent = dayEvents.length || dayPlan.length || dayPickups.length || dayTasks.length;
+      html += '<section class="hub-card week-day' + (date === today ? ' is-today' : '') + '">' +
+        '<div class="week-day-head"><div class="week-day-title">' + WEEKDAYS_SHORT[dayIndex] + ' <span>' + esc(formatShort(date)) + '</span>' + (date === today ? ' <span class="hub-badge is-warn">Heute</span>' : '') + '</div>' +
+        '<button type="button" class="hub-link-btn" data-hub="today-new-event" data-date="' + date + '">' + icon('plus') + 'Termin</button></div>';
+      if (dayEvents.length) {
+        html += '<div class="week-block"><div class="week-block-title">Termine</div>';
+        for (var de = 0; de < dayEvents.length; de++) {
+          var devent = dayEvents[de];
+          var evTime = devent.allDay ? 'Ganztägig' : (devent.startTime || '') + (devent.endTime ? '–' + devent.endTime : '');
+          if (devent.allDay && devent.startDate < date) { evTime = 'Ganztägig (läuft)'; }
+          html += '<button type="button" class="week-event" data-hub="week-open-event" data-id="' + devent.id + '" data-date="' + date + '">' +
+            '<span class="week-event-time">' + esc(evTime) + '</span>' +
+            '<span class="week-event-title">' + esc(devent.title) + (devent.readOnly ? ' <span class="hub-badge">extern</span>' : '') + '</span>' +
+            (devent.location ? '<span class="week-event-loc">' + esc(devent.location) + '</span>' : '') +
+          '</button>';
+        }
+        html += '</div>';
+      }
+      if (dayPlan.length) {
+        html += '<div class="week-block"><div class="week-block-title">Essen</div>';
+        for (var p = 0; p < dayPlan.length; p++) {
+          var plan = dayPlan[p];
+          var planTitle = plan.title || plan.recipeTitle || 'Essen';
+          var nextPlanDate = isoDate(addDays(parseIso(date), 1));
+          html += '<div class="week-plan-row"><span class="hub-badge">' + esc(plan.slot || '') + '</span><span class="week-plan-title">' + esc(planTitle) + '</span>' +
+            '<span class="shop-item-actions">' +
+              '<button type="button" class="mini-btn" data-hub="shift-plan" data-id="' + plan.id + '" data-date="' + nextPlanDate + '" aria-label="' + esc(planTitle) + ' einen Tag später" title="Einen Tag später"' + (S.offline ? ' disabled' : '') + '>' + icon('chevron-right') + '</button>' +
+              '<button type="button" class="mini-btn is-danger" data-hub="week-delete-plan" data-id="' + plan.id + '" aria-label="' + esc(planTitle) + ' entfernen" title="Entfernen"' + (S.offline ? ' disabled' : '') + '>' + icon('trash') + '</button>' +
+            '</span></div>';
+        }
+        html += '</div>';
+      }
+      if (dayPickups.length) {
+        html += '<div class="week-block"><div class="week-block-title">Abholung</div>';
+        for (var pk = 0; pk < dayPickups.length; pk++) {
+          var pu = dayPickups[pk];
+          html += '<div class="week-pickup">' + icon('users') + '<span><strong>' + esc(pu.person) + '</strong> holt ' + esc(pu.child || '') + (pu.time ? ' · ' + esc(pu.time) : '') + '</span></div>';
+        }
+        html += '</div>';
+      }
+      if (dayTasks.length) {
+        html += '<div class="week-block"><div class="week-block-title">Aufgaben</div>';
+        for (var dt = 0; dt < dayTasks.length; dt++) {
+          html += weekTaskRow(dayTasks[dt]);
+        }
+        html += '</div>';
+      }
+      if (!hasContent) {
+        html += '<div class="hub-empty week-empty">Nichts geplant.</div>';
+      }
+      html += '</section>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function shiftTask(id) {
+    if (!requireOnline()) {
+      return;
+    }
+    var task = findTaskEverywhere(id);
+    if (!task && S.week) {
+      for (var i = 0; i < (S.week.tasks || []).length; i++) {
+        if (S.week.tasks[i].id === id) { task = S.week.tasks[i]; }
+      }
+    }
+    if (!task) {
+      toast('Aufgabe nicht gefunden.');
+      return;
+    }
+    var nextDate = isoDate(addDays(parseIso(task.dueDate || todayIso()), 1));
+    var payload = {
+      title: task.title,
+      note: task.note || '',
+      memberId: task.memberId || null,
+      dueDate: nextDate,
+      repeatUnit: task.repeatUnit || '',
+      repeatEvery: task.repeatEvery || 1,
+      reminderTime: task.reminderTime || null,
+      remindDayBefore: !!task.remindDayBefore,
+      category: task.category || 'task'
+    };
+    request('PUT', '/api/tasks/' + id, payload).then(function () {
+      toast('Aufgabe auf ' + formatShort(nextDate) + ' verschoben.');
+      loadWeek(false);
+    }, handleError);
+  }
+
+  function shiftPlan(id, nextDate) {
+    if (!requireOnline() || !S.week) {
+      return;
+    }
+    var plan = null;
+    for (var d = 0; d < (S.week.days || []).length; d++) {
+      var list = S.week.days[d].plan || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === id) { plan = list[i]; }
+      }
+    }
+    if (!plan) {
+      return;
+    }
+    var payload = {
+      date: nextDate,
+      slot: plan.slot || 'Abend',
+      recipeId: plan.recipeId || null,
+      title: plan.title || '',
+      note: plan.note || ''
+    };
+    request('PUT', '/api/plan/' + id, payload).then(function () {
+      toast('Essen auf ' + formatShort(nextDate) + ' verschoben.');
+      loadWeek(false);
+    }, handleError);
+  }
+
+  function deletePlanWeek(id) {
+    if (!requireOnline()) {
+      return;
+    }
+    request('DELETE', '/api/plan/' + id).then(function () {
+      toast('Eintrag entfernt.');
+      loadWeek(false);
+    }, handleError);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Globale Suche                                                       */
+  /* ------------------------------------------------------------------ */
+
+  var SEARCH_SCOPES = [['all', 'Alle'], ['events', 'Termine'], ['shopping', 'Einkauf'], ['tasks', 'Aufgaben'], ['kitchen', 'Rezepte'], ['pantry', 'Vorrat'], ['family', 'Familie'], ['notes', 'Pinnwand']];
+
+  function runSearch() {
+    var q = (S.searchQuery || '').trim();
+    if (!q) {
+      S.searchResult = null;
+      S.searchRan = false;
+      S.searchError = '';
+      S.searchLoading = false;
+      paint();
+      return;
+    }
+    S.searchLoading = true;
+    S.searchError = '';
+    paint();
+    var url = '/api/search?q=' + encodeURIComponent(q) + '&scope=' + encodeURIComponent(S.searchScope || 'all');
+    if (S.searchMemberId) {
+      url += '&memberId=' + encodeURIComponent(S.searchMemberId);
+    }
+    request('GET', url).then(function (data) {
+      S.searchLoading = false;
+      S.searchResult = data;
+      S.searchRan = true;
+      paint();
+    }, function (err) {
+      S.searchLoading = false;
+      S.searchError = (err && err.message) || 'Die Suche hat nicht geklappt.';
+      paint();
+    });
+  }
+
+  function renderSearch() {
+    var head = sectionHead('Suche', 'Alles finden', 'Termine, Einkauf, Aufgaben, Rezepte, Vorrat, Kontakte und Pinnwand durchsuchen.', '');
+    var html = head + offlineBanner();
+    html += '<form class="hub-card search-form" data-hub-form="search">' +
+      '<div class="search-row">' +
+        '<input class="input search-input" id="hub-search-input" type="search" maxlength="100" placeholder="Suchen, z. B. Zahnarzt, Mehl, Müll …" value="' + esc(S.searchQuery) + '" autocomplete="off">' +
+        '<select class="select search-member" id="hub-search-member" data-hub-change="search-member" aria-label="Person">' +
+          '<option value="">Alle Personen</option>';
+    for (var m = 0; m < S.members.length; m++) {
+      html += '<option value="' + S.members[m].id + '"' + (String(S.searchMemberId) === String(S.members[m].id) ? ' selected' : '') + '>' + esc(S.members[m].name) + '</option>';
+    }
+    html += '</select>' +
+        '<button type="submit" class="btn btn-primary btn-sm">' + icon('search') + 'Suchen</button>' +
+      '</div>' +
+      '<div class="search-scopes">';
+    for (var s = 0; s < SEARCH_SCOPES.length; s++) {
+      var active = S.searchScope === SEARCH_SCOPES[s][0];
+      html += '<button type="button" class="search-chip' + (active ? ' is-active' : '') + '" data-hub="search-scope" data-scope="' + SEARCH_SCOPES[s][0] + '" aria-pressed="' + (active ? 'true' : 'false') + '">' + esc(SEARCH_SCOPES[s][1]) + '</button>';
+    }
+    html += '</div></form>';
+    if (S.searchError) {
+      html += errorBanner(S.searchError);
+    }
+    if (S.searchLoading) {
+      return html + loadingCard('Suche läuft …');
+    }
+    if (!S.searchQuery || !S.searchQuery.trim()) {
+      return html + '<div class="hub-card"><div class="hub-empty">Gib oben einen Suchbegriff ein. Du kannst auch nach einer Person filtern.</div></div>';
+    }
+    if (!S.searchRan && !S.searchResult) {
+      return html + '<div class="hub-card"><div class="hub-empty">Noch nicht gesucht.</div></div>';
+    }
+    var result = S.searchResult;
+    if (!result) {
+      return html;
+    }
+    if (!result.total) {
+      return html + '<div class="hub-card"><div class="hub-empty">Keine Treffer für „' + esc(S.searchQuery) + '“.</div></div>';
+    }
+    var groups = result.groups || [];
+    html += '<div class="search-summary hub-muted">' + result.total + ' Treffer für „' + esc(result.query || S.searchQuery) + '“</div>';
+    for (var g = 0; g < groups.length; g++) {
+      var group = groups[g];
+      if (!group.items || !group.items.length) {
+        continue;
+      }
+      html += '<section class="hub-card search-group"><div class="hub-card-head"><h3>' + esc(group.label) + '</h3><span class="hub-muted">' + group.items.length + '</span></div>';
+      for (var it = 0; it < group.items.length; it++) {
+        var item = group.items[it];
+        html += '<button type="button" class="search-result" data-hub="search-open" data-scope="' + esc(item.scope || '') + '" data-section="' + esc(item.section || '') + '" data-tab="' + esc(item.tab || '') + '" data-id="' + esc(String(item.id)) + '" data-date="' + esc(item.date || '') + '" data-event="' + (item.event ? '1' : '0') + '">' +
+          '<span class="search-result-main"><span class="search-result-title">' + esc(item.title) + '</span>' + (item.subtitle ? '<span class="search-result-sub">' + esc(item.subtitle) + '</span>' : '') + '</span>' +
+          (item.readOnly ? '<span class="hub-badge">extern</span>' : '') + icon('arrow-right') +
+        '</button>';
+      }
+      html += '</section>';
+    }
+    return html;
+  }
+
+  function openSearchResult(el) {
+    var id = el.getAttribute('data-id');
+    var date = el.getAttribute('data-date') || '';
+    if (el.getAttribute('data-event') === '1') {
+      if (window.KleeblattApp && window.KleeblattApp.openEventById) {
+        window.KleeblattApp.openEventById(parseInt(id, 10), date);
+      }
+      return;
+    }
+    var section = el.getAttribute('data-section') || '';
+    var tab = el.getAttribute('data-tab') || '';
+    if (section === 'kitchen' && tab) {
+      S.kitchenTab = tab;
+    }
+    if (section === 'family' && tab) {
+      S.familyTab = tab;
+    }
+    if (section) {
+      switchSection(section);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Pinnwand und Erinnerungen (Heute)                                   */
+  /* ------------------------------------------------------------------ */
+
+  function submitNoteForm(form) {
+    if (!requireOnline()) {
+      return;
+    }
+    var text = byId('hub-note-text').value.trim();
+    if (!text) {
+      toast('Bitte eine Nachricht eingeben.');
+      byId('hub-note-text').focus();
+      return;
+    }
+    var authorValue = byId('hub-note-author').value;
+    var targetValue = byId('hub-note-target').value;
+    var payload = {
+      text: text,
+      authorId: authorValue ? parseInt(authorValue, 10) : null,
+      targetId: targetValue ? parseInt(targetValue, 10) : null
+    };
+    var btn = form.querySelector('[type="submit"]');
+    if (btn) { btn.disabled = true; }
+    request('POST', '/api/notes', payload).then(function (data) {
+      S.offline = false;
+      if (S.today) {
+        S.today.notes = data.notes || [];
+        cacheSave('today', { date: S.today.date, data: S.today });
+      }
+      paint();
+      S.focusId = 'hub-note-text';
+      toast('Nachricht angepinnt.');
+    }, function (err) {
+      if (btn) { btn.disabled = false; }
+      handleError(err);
+    });
+  }
+
+  function noteAction(id, payload) {
+    if (!requireOnline()) {
+      return;
+    }
+    request('PUT', '/api/notes/' + id, payload).then(function (data) {
+      S.offline = false;
+      if (S.today) {
+        S.today.notes = data.notes || [];
+        cacheSave('today', { date: S.today.date, data: S.today });
+      }
+      paint();
+    }, handleError);
+  }
+
+  function deleteNote(id) {
+    if (!requireOnline()) {
+      return;
+    }
+    if (!window.confirm('Diese Nachricht von der Pinnwand löschen?')) {
+      return;
+    }
+    request('DELETE', '/api/notes/' + id).then(function (data) {
+      S.offline = false;
+      if (S.today) {
+        S.today.notes = data.notes || [];
+        cacheSave('today', { date: S.today.date, data: S.today });
+      }
+      paint();
+      toast('Nachricht gelöscht.');
+    }, handleError);
+  }
+
+  function reminderAction(key, action, minutes) {
+    if (!requireOnline()) {
+      return;
+    }
+    var payload = { key: key, action: action };
+    if (minutes) {
+      payload.minutes = minutes;
+    }
+    request('POST', '/api/reminders/actions', payload).then(function () {
+      S.offline = false;
+      loadToday(false);
+      if (action === 'snooze') {
+        toast('Erinnert in ' + (minutes || 10) + ' Minuten noch einmal.');
+      } else {
+        toast('Erinnerung erledigt.');
+      }
+    }, handleError);
   }
 
   /* --- Küche: Aktionen ------------------------------------------------ */
@@ -2648,14 +3664,29 @@
     if (!r) {
       return html + (S.remindersError ? errorBanner(S.remindersError) : '<div class="hub-empty">Erinnerungen werden geladen …</div>') + '</section>';
     }
-    html += '<p class="hub-hint">Kleeblatt schickt Erinnerungen für Termine und Aufgaben an <strong>ntfy</strong>. Installiert die kostenlose ntfy-App auf euren Handys (Android und iPhone) und abonniert dort dasselbe Thema. Das Tablet schickt die Nachricht – es braucht dafür Internet.</p>' +
-      '<div class="hub-banner ' + (r.enabled ? 'is-ok' : 'is-info') + '">' + icon(r.enabled ? 'check' : 'bell') + '<span>' + (r.enabled ? 'Erinnerungen sind aktiv über <strong>' + esc(r.url) + '</strong>, Thema <strong>' + esc(r.topic) + '</strong>.' : 'Noch nicht aktiv: Trag Server und Thema ein und speichere.') + '</span></div>' +
-      '<form data-hub-form="save-reminders">' +
+    html += '<p class="hub-hint">Kleeblatt schickt Erinnerungen für Termine und Aufgaben an <strong>ntfy</strong>. Installiert die kostenlose ntfy-App auf euren Handys (Android und iPhone) und abonniert dort dasselbe Thema. Das Tablet schickt die Nachricht – es braucht dafür Internet. Jede Person kann ein eigenes Thema bekommen.</p>' +
+      '<div class="hub-banner ' + (r.enabled ? 'is-ok' : 'is-info') + '">' + icon(r.enabled ? 'check' : 'bell') + '<span>' + (r.enabled ? 'Erinnerungen sind aktiv über <strong>' + esc(r.url) + '</strong>, Thema <strong>' + esc(r.topic) + '</strong>.' : 'Noch nicht aktiv: Trag Server und Thema ein und speichere.') + '</span></div>';
+    if (r.lastError) {
+      var errStamp = String(r.lastErrorAt || '');
+      var errWhen = errStamp ? ' (' + formatShort(errStamp.slice(0, 10)) + (errStamp.length >= 16 ? ' ' + errStamp.slice(11, 16) : '') + ')' : '';
+      html += '<div class="hub-banner is-error">' + icon('bell') + '<span><strong>ntfy hat zuletzt nicht geantwortet' + esc(errWhen) + ':</strong> ' + esc(r.lastError) + '</span></div>';
+    } else if (r.lastOk) {
+      var okStamp = String(r.lastOk);
+      html += '<p class="hub-hint">Zuletzt erfolgreich gesendet: ' + esc(formatShort(okStamp.slice(0, 10)) + (okStamp.length >= 16 ? ' ' + okStamp.slice(11, 16) : '')) + '</p>';
+    }
+    var memberTopics = r.memberTopics || [];
+    var memberInputs = '';
+    for (var mi = 0; mi < memberTopics.length; mi++) {
+      var mt = memberTopics[mi];
+      memberInputs += '<input class="input" id="hub-rem-member-' + mt.id + '" type="text" maxlength="64" placeholder="Eigenes Thema für ' + esc(mt.name) + ' (optional)" value="' + esc(mt.topic || '') + '" autocomplete="off" aria-label="Thema für ' + esc(mt.name) + '">';
+    }
+    html += '<form data-hub-form="save-reminders">' +
         '<div class="hub-form-grid">' +
           '<input class="input" id="hub-rem-url" type="url" maxlength="300" placeholder="ntfy-Server, z. B. https://ntfy.sh" value="' + esc(r.url || 'https://ntfy.sh') + '" autocomplete="off">' +
           '<input class="input" id="hub-rem-topic" type="text" maxlength="64" placeholder="Thema, z. B. familie-mueller-kueche" value="' + esc(r.topic || '') + '" autocomplete="off">' +
           '<input class="input hub-span-2" id="hub-rem-token" type="password" maxlength="300" placeholder="' + (r.hasToken ? 'Zugangs-Token gespeichert – leer lassen zum Behalten' : 'Zugangs-Token (optional, nur bei geschütztem Server)') + '" autocomplete="off">' +
         '</div>' +
+        (memberInputs ? '<div class="hub-rem-member-topics"><p class="hub-hint">Personen-Themen: Erinnerungen für eine Aufgabe oder einen Termin gehen zusätzlich an das Thema der zugeordneten Person (praktisch für Handy-Benachrichtigungen nur für die eigene Person).</p><div class="hub-form-grid">' + memberInputs + '</div></div>' : '') +
         '<div class="hub-form-actions"><button type="submit" class="btn btn-primary btn-sm"' + (S.offline ? ' disabled' : '') + '>Speichern</button>' +
           '<button type="button" class="btn btn-outline btn-sm" data-hub="reminders-test"' + (S.offline || !r.enabled ? ' disabled' : '') + '>' + icon('bell') + 'Test senden</button>' +
           (r.hasToken ? '<button type="button" class="btn btn-ghost btn-sm" data-hub="reminders-clear-token"' + (S.offline ? ' disabled' : '') + '>Token entfernen</button>' : '') +
@@ -2664,7 +3695,7 @@
       '<div class="hub-note"><strong>Gut zu wissen:</strong><ul>' +
         '<li>Bei Terminen wählt ihr im Termin-Dialog eine Erinnerung (z. B. 30 Minuten vorher). Bei Aufgaben und Müllabfuhr stellt ihr Uhrzeit und „am Vortag“ ein.</li>' +
         '<li>Themen bei ntfy.sh sind nicht geheim: Wer das Thema kennt, kann mitlesen. Nehmt ein schwer zu erratendes Thema oder betreibt ntfy selbst (z. B. als kleine Anwendung auf einem Raspberry Pi oder Server zu Hause).</li>' +
-        '<li>Die Erinnerung kommt nur, solange das Tablet läuft und Internet hat. Verpasste Erinnerungen werden nicht nachgeschickt.</li>' +
+        '<li>Die Erinnerung kommt nur, solange das Tablet läuft und Internet hat. Läuft es später wieder, werden verpasste Erinnerungen bis zu 24 Stunden nachgetragen. Erledigte oder auf „Später“ verschobene Erinnerungen stehen in <strong>Heute</strong>.</li>' +
       '</ul></div></section>';
     return html;
   }
@@ -2791,8 +3822,17 @@
     }
     var payload = {
       url: byId('hub-rem-url').value.trim(),
-      topic: byId('hub-rem-topic').value.trim()
+      topic: byId('hub-rem-topic').value.trim(),
+      memberTopics: []
     };
+    var memberTopics = (S.reminders && S.reminders.memberTopics) || [];
+    for (var i = 0; i < memberTopics.length; i++) {
+      var input = byId('hub-rem-member-' + memberTopics[i].id);
+      payload.memberTopics.push({
+        memberId: memberTopics[i].id,
+        topic: input ? input.value.trim() : ''
+      });
+    }
     var tokenValue = byId('hub-rem-token').value.trim();
     if (tokenValue) {
       payload.token = tokenValue;
@@ -2816,7 +3856,11 @@
     }
     request('POST', '/api/reminders/test', {}).then(function () {
       toast('Testnachricht geschickt – schau in der ntfy-App nach.');
-    }, handleError);
+      loadFamily(true);
+    }, function (err) {
+      handleError(err);
+      loadFamily(true);
+    });
   }
 
   function clearReminderToken() {
@@ -2864,7 +3908,14 @@
       S.kitchenError = '';
       S.familyError = '';
       S.remindersError = '';
+      S.weekError = '';
+      S.searchError = '';
       loadSection(S.section, false);
+      return;
+    }
+    if (action === 'dismiss-notice') {
+      S.syncNotice = '';
+      paint();
       return;
     }
     if (action === 'go') {
@@ -2875,7 +3926,81 @@
       return;
     }
     if (action === 'today-new-event') {
-      newEvent(todayIso());
+      newEvent(el.getAttribute('data-date') || todayIso());
+      return;
+    }
+    if (action === 'note-seen') {
+      noteAction(id, { seen: true });
+      return;
+    }
+    if (action === 'note-done') {
+      noteAction(id, { done: true });
+      return;
+    }
+    if (action === 'note-delete') {
+      deleteNote(id);
+      return;
+    }
+    if (action === 'reminder-snooze') {
+      reminderAction(el.getAttribute('data-key'), 'snooze', parseInt(el.getAttribute('data-minutes') || '10', 10) || 10);
+      return;
+    }
+    if (action === 'reminder-done') {
+      reminderAction(el.getAttribute('data-key'), 'done');
+      return;
+    }
+    if (action === 'suggest-to-shopping') {
+      suggestToShopping(id, el.getAttribute('data-select'));
+      return;
+    }
+    if (action === 'cal-week-prev' || action === 'cal-week-next') {
+      var baseWeek = parseIso(calWeekStartIso());
+      S.calWeekStart = isoDate(addDays(baseWeek, action === 'cal-week-prev' ? -7 : 7));
+      S.weekError = '';
+      loadWeek(false);
+      return;
+    }
+    if (action === 'cal-week-current') {
+      S.calWeekStart = isoDate(startOfWeekMonday(todayDate()));
+      S.weekError = '';
+      loadWeek(false);
+      return;
+    }
+    if (action === 'week-open-event') {
+      if (window.KleeblattApp && window.KleeblattApp.openEventById) {
+        window.KleeblattApp.openEventById(id, el.getAttribute('data-date') || '');
+      }
+      return;
+    }
+    if (action === 'shift-task') {
+      shiftTask(id);
+      return;
+    }
+    if (action === 'shift-plan') {
+      shiftPlan(id, el.getAttribute('data-date'));
+      return;
+    }
+    if (action === 'week-delete-plan') {
+      deletePlanWeek(id);
+      return;
+    }
+    if (action === 'search-scope') {
+      var scopeInput = byId('hub-search-input');
+      if (scopeInput) {
+        S.searchQuery = scopeInput.value;
+      }
+      S.searchScope = el.getAttribute('data-scope') || 'all';
+      if ((S.searchQuery || '').trim()) {
+        runSearch();
+      } else {
+        S.searchResult = null;
+        S.searchRan = false;
+        paint();
+      }
+      return;
+    }
+    if (action === 'search-open') {
+      openSearchResult(el);
       return;
     }
     if (action === 'toggle-task') {
@@ -3183,6 +4308,14 @@
     else if (kind === 'save-contact') { submitContactForm(form, id); }
     else if (kind === 'save-pickup') { submitPickupForm(form, id); }
     else if (kind === 'save-reminders') { submitRemindersForm(form); }
+    else if (kind === 'add-note') { submitNoteForm(form); }
+    else if (kind === 'search') {
+      var searchInput = byId('hub-search-input');
+      var searchMember = byId('hub-search-member');
+      S.searchQuery = searchInput ? searchInput.value : '';
+      S.searchMemberId = searchMember ? searchMember.value : '';
+      runSearch();
+    }
   }
 
   function onChange(event) {
@@ -3193,6 +4326,17 @@
     if (el.getAttribute('data-hub-change') === 'who') {
       S.who = el.value;
       storageSet(WHO_KEY, S.who);
+      return;
+    }
+    if (el.getAttribute('data-hub-change') === 'search-member') {
+      var searchInput = byId('hub-search-input');
+      S.searchQuery = searchInput ? searchInput.value : S.searchQuery;
+      S.searchMemberId = el.value;
+      if ((S.searchQuery || '').trim()) {
+        runSearch();
+      } else {
+        paint();
+      }
     }
   }
 
@@ -3211,6 +4355,9 @@
   window.KleeblattHub = {
     mount: mount,
     refresh: refresh,
+    reconnect: reconnect,
+    isEditing: isEditing,
+    isOffline: function () { return !!S.offline; },
     clear: clear,
     leave: function () {
       stopScan();

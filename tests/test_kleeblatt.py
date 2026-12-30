@@ -1,6 +1,7 @@
 """Tests für Kleeblatt (nur Standardbibliothek, ohne externe Dienste)."""
 
 import http.cookiejar
+import http.server
 import json
 import os
 import socket
@@ -8,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -1249,6 +1251,552 @@ class ReminderTests(TempDatabaseMixin, unittest.TestCase):
         self.assertIn("TRIGGER:-PT60M", body)
         self.assertIn("TRIGGER:-PT360M", body)
         self.assertEqual(body.count("BEGIN:VALARM"), 2)
+
+
+class FeatureTests(TempDatabaseMixin, unittest.TestCase):
+    def setUp(self):
+        self.make_temp_db()
+        from kleeblatt import ics  # lokal, damit der Import oben schlank bleibt
+        self.ics = ics
+        now = "2026-12-30T10:00:00Z"
+        self.conn.execute(
+            "INSERT INTO members (name, color, ntfy_topic, created_at) VALUES ('Anna', 'coral', 'anna-thema', ?)",
+            (now,),
+        )
+        self.conn.execute(
+            "INSERT INTO members (name, color, created_at) VALUES ('Ben', 'sage', ?)",
+            (now,),
+        )
+        self.conn.commit()
+        self.anna = 1
+        self.ben = 2
+
+    def call(self, method, path, body=None, query=None):
+        return family.handle_api(
+            self.conn, method, path, query or {}, lambda: body if body is not None else {}
+        )
+
+    def insert_event(self, title, start="2027-01-10", end=None, start_time="10:00", end_time="11:00", reminder=30, all_day=0, extra=None):
+        end = end or start
+        if all_day:
+            start_time = end_time = None
+        cur = self.conn.execute(
+            "INSERT INTO events (title, description, location, all_day, start_date, end_date, "
+            "start_time, end_time, reminder_minutes, recurrence, created_at, updated_at) "
+            "VALUES (?, '', '', ?, ?, ?, ?, ?, ?, '', 'x', 'x')",
+            (title, all_day, start, end, start_time, end_time, reminder),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def test_sync_version_trigger(self):
+        before = db.get_sync_version(self.conn)
+        self.call("POST", "/api/notes", {"text": "Hallo Pinnwand", "authorId": self.anna, "targetId": self.ben})
+        after_note = db.get_sync_version(self.conn)
+        self.assertGreater(after_note, before)
+        self.call("POST", "/api/tasks", {"title": "Aufräumen", "dueDate": "2026-12-30"})
+        self.assertGreater(db.get_sync_version(self.conn), after_note)
+        list_id = self.call("GET", "/api/shopping")[1]["lists"][0]["id"]
+        before_item = db.get_sync_version(self.conn)
+        self.call("POST", "/api/shopping/items", {"listId": list_id, "name": "Milch"})
+        self.assertGreater(db.get_sync_version(self.conn), before_item)
+
+    def test_notes_pinnwand_and_today(self):
+        status, data = self.call("POST", "/api/notes", {"text": "Turnzeug einpacken", "authorId": self.anna, "targetId": self.ben})
+        self.assertEqual(status, 201)
+        note = data["notes"][0]
+        self.assertEqual(note["authorName"], "Anna")
+        self.assertEqual(note["targetName"], "Ben")
+        self.assertIsNone(note["seenAt"])
+        status, data = self.call("PUT", "/api/notes/{}".format(note["id"]), {"seen": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["notes"][0]["seenAt"])
+        # Offline-Nachzügler: ältere ungelesene Nachricht bleibt sichtbar.
+        self.conn.execute("UPDATE notes SET created_at = '2026-12-01T08:00:00Z' WHERE id = ?", (note["id"],))
+        self.conn.commit()
+        self.assertEqual(len(self.call("GET", "/api/notes")[1]["notes"]), 1)
+        status, data = self.call("PUT", "/api/notes/{}".format(note["id"]), {"done": True})
+        self.assertEqual(data["notes"], [])
+        self.call("POST", "/api/notes", {"text": "Müll rausstellen"})
+        today = family.build_today(self.conn, date.today().isoformat(), [])
+        self.assertEqual([entry["text"] for entry in today["notes"]], ["Müll rausstellen"])
+        self.assertIn("reminders", today)
+
+    def test_reminders_catchup_retry_member_topics_and_actions(self):
+        event_id = self.insert_event("Turnen", start="2027-01-10", start_time="10:00", end_time="11:00", reminder=30)
+        self.conn.execute("INSERT INTO event_members (event_id, member_id) VALUES (?, ?)", (event_id, self.anna))
+        self.conn.commit()
+        settings = {"url": "https://ntfy.sh", "topic": "familie-test", "token": ""}
+        calls = []
+        original_send = notify.send_ntfy
+
+        def fake_send(url, topic, token, title, message):
+            calls.append((topic, title))
+
+        notify.send_ntfy = fake_send
+        try:
+            # Tablet war seit dem Vortag aus: Erinnerung wird nachgetragen.
+            notify.meta_set(self.conn, "last_check", "2027-01-09T20:00:00")
+            sent = notify.run_due(self.conn, datetime(2027, 1, 10, 12, 0), settings)
+            self.assertEqual(sent, ["event:{}:2027-01-10:10:00".format(event_id)])
+            self.assertEqual(calls, [("familie-test", "Turnen"), ("anna-thema", "Turnen")])
+            meta = notify.meta_get(self.conn, "last_ok")
+            self.assertEqual(meta, "2027-01-10T12:00:00")
+            self.assertEqual(notify.meta_get(self.conn, "last_error"), "")
+            # Auch nach dem Versand bleibt die Erinnerung in Heute erledigbar.
+            visible = notify.visible_reminders(self.conn, datetime(2027, 1, 10, 12, 0))
+            self.assertEqual([item["title"] for item in visible], ["Turnen"])
+        finally:
+            notify.send_ntfy = original_send
+
+        # Fehlgeschlagener Versand bleibt offen und wird beim nächsten Lauf erneut versucht.
+        task_id = self.call("POST", "/api/tasks", {"title": "Müll raus", "dueDate": "2027-01-11", "reminderTime": "09:00", "category": "trash"})[1]["id"]
+        notify.meta_set(self.conn, "last_check", "2027-01-11T08:00:00")
+        original_send = notify.send_ntfy
+
+        def failing(*args, **kwargs):
+            raise notify.NotifyError("nicht erreichbar")
+
+        notify.send_ntfy = failing
+        try:
+            self.assertEqual(notify.run_due(self.conn, datetime(2027, 1, 11, 9, 5), settings), [])
+            self.assertIn("nicht erreichbar", notify.meta_get(self.conn, "last_error"))
+            self.assertEqual(notify.meta_get(self.conn, "last_check"), "2027-01-11T08:00:00")
+        finally:
+            notify.send_ntfy = original_send
+        calls = []
+        notify.send_ntfy = fake_send
+        try:
+            sent = notify.run_due(self.conn, datetime(2027, 1, 11, 9, 6), settings)
+            self.assertEqual(sent, ["task:{}:2027-01-11".format(task_id)])
+            self.assertEqual(notify.meta_get(self.conn, "last_error"), "")
+        finally:
+            notify.send_ntfy = original_send
+
+        # Snooze, Erledigt und Wiederöffnen.
+        notify.meta_set(self.conn, "last_check", "2027-01-11T08:00:00")
+        self.insert_event("Arzt", start="2027-01-12", start_time="10:00", end_time="11:00", reminder=30)
+        key = "event:2:2027-01-12:10:00"
+        def visible_keys(at):
+            return [item["key"] for item in notify.visible_reminders(self.conn, at)]
+
+        self.assertIn(key, visible_keys(datetime(2027, 1, 12, 9, 35)))
+        real_datetime = family.datetime
+
+        class FrozenDateTime(real_datetime):
+            @classmethod
+            def now(cls, tz=None):
+                if tz is not None:
+                    return real_datetime.now(tz)
+                return cls(2027, 1, 12, 9, 35)
+
+        family.datetime = FrozenDateTime
+        try:
+            self.call("POST", "/api/reminders/actions", {"key": key, "action": "snooze", "minutes": 10})
+        finally:
+            family.datetime = real_datetime
+        self.assertNotIn(key, visible_keys(datetime(2027, 1, 12, 9, 39)))
+        self.assertIn(key, visible_keys(datetime(2027, 1, 12, 9, 46)))
+        self.call("POST", "/api/reminders/actions", {"key": key, "action": "done"})
+        self.assertNotIn(key, visible_keys(datetime(2027, 1, 12, 9, 46)))
+        self.call("POST", "/api/reminders/actions", {"key": key, "action": "reopen"})
+        self.assertIn(key, visible_keys(datetime(2027, 1, 12, 9, 46)))
+        with self.assertRaises(family.ApiError):
+            self.call("POST", "/api/reminders/actions", {"key": "kaputt", "action": "done"})
+
+        status, data = self.call("PUT", "/api/reminders", {
+            "url": "https://ntfy.sh", "topic": "familie-test",
+            "memberTopics": [{"memberId": self.anna, "topic": "anna-neu"}, {"memberId": self.ben, "topic": ""}],
+        })
+        self.assertEqual(status, 200)
+        topics = {entry["id"]: entry["topic"] for entry in data["memberTopics"]}
+        self.assertEqual(topics[self.anna], "anna-neu")
+        self.assertEqual(topics[self.ben], "")
+        with self.assertRaises(family.ApiError):
+            self.call("PUT", "/api/reminders", {
+                "url": "https://ntfy.sh", "topic": "familie-test",
+                "memberTopics": [{"memberId": self.anna, "topic": "kein thema!"}],
+            })
+        with self.assertRaises(family.ApiError):
+            self.call("PUT", "/api/reminders", {
+                "url": "https://ntfy.sh", "topic": "familie-test",
+                "memberTopics": [{"memberId": 999, "topic": "gueltig"}],
+            })
+
+    def test_reminder_partial_topic_failure_retries_only_missing_topic(self):
+        event_id = self.insert_event("Turnen", start="2027-01-10", start_time="10:00", end_time="11:00", reminder=30)
+        self.conn.execute("INSERT INTO event_members (event_id, member_id) VALUES (?, ?)", (event_id, self.anna))
+        self.conn.commit()
+        settings = {"url": "https://ntfy.sh", "topic": "familie-test", "token": ""}
+        notify.meta_set(self.conn, "last_check", "2027-01-09T20:00:00")
+        calls = []
+        original_send = notify.send_ntfy
+
+        def partial_send(url, topic, token, title, message):
+            calls.append(topic)
+            if topic == "anna-thema":
+                raise notify.NotifyError("anna nicht erreichbar")
+
+        notify.send_ntfy = partial_send
+        try:
+            self.assertEqual(notify.run_due(self.conn, datetime(2027, 1, 10, 12, 0), settings), [])
+            self.assertEqual(calls, ["familie-test", "anna-thema"])
+            self.assertIn("anna nicht erreichbar", notify.meta_get(self.conn, "last_error"))
+            self.assertEqual(notify.meta_get(self.conn, "last_check"), "2027-01-09T20:00:00")
+            self.assertEqual(len(notify.visible_reminders(self.conn, datetime(2027, 1, 10, 12, 0))), 1)
+        finally:
+            notify.send_ntfy = original_send
+        calls = []
+        notify.send_ntfy = lambda url, topic, token, title, message: calls.append(topic)
+        try:
+            sent = notify.run_due(self.conn, datetime(2027, 1, 10, 12, 1), settings)
+            self.assertEqual(sent, ["event:{}:2027-01-10:10:00".format(event_id)])
+            # Nur das fehlgeschlagene Personen-Thema wird nachgeholt.
+            self.assertEqual(calls, ["anna-thema"])
+            self.assertEqual(notify.meta_get(self.conn, "last_error"), "")
+        finally:
+            notify.send_ntfy = original_send
+        # Erledigt und Wiederöffnen wirken auch nach dem Versand.
+        key = "event:{}:2027-01-10:10:00".format(event_id)
+        self.call("POST", "/api/reminders/actions", {"key": key, "action": "done"})
+        self.assertEqual(notify.visible_reminders(self.conn, datetime(2027, 1, 10, 12, 5)), [])
+        self.call("POST", "/api/reminders/actions", {"key": key, "action": "reopen"})
+        self.assertEqual(len(notify.visible_reminders(self.conn, datetime(2027, 1, 10, 12, 5))), 1)
+
+    def test_ical_import_dedupe_and_subscriptions(self):
+        sample = "\r\n".join([
+            "BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT",
+            "UID:verein-spiel-1", "DTSTART;TZID=Europe/Berlin:20270110T100000",
+            "DTEND;TZID=Europe/Berlin:20270110T120000", "SUMMARY:Spiel\\, Heim",
+            "LOCATION:Sporthalle", "RRULE:FREQ=WEEKLY;COUNT=3",
+            "BEGIN:VALARM", "TRIGGER:-PT30M", "ACTION:DISPLAY", "DESCRIPTION:Erinnerung", "END:VALARM",
+            "END:VEVENT", "BEGIN:VEVENT", "UID:ferien-1", "DTSTART;VALUE=DATE:20270115",
+            "DTEND;VALUE=DATE:20270116", "SUMMARY:Ferientag", "END:VEVENT", "END:VCALENDAR",
+        ])
+        parsed = self.ics.parse_ics(sample)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0]["title"], "Spiel, Heim")
+        self.assertEqual(parsed[0]["startDate"], "2027-01-10")
+        self.assertEqual(parsed[0]["startTime"], "10:00")
+        self.assertEqual(parsed[0]["reminderMinutes"], 30)
+        self.assertEqual(parsed[0]["recurrence"], "weekly")
+        self.assertEqual(parsed[0]["recurrenceUntil"], "2027-01-24")
+        self.assertTrue(parsed[1]["allDay"])
+        self.assertEqual(parsed[1]["startDate"], "2027-01-15")
+        self.assertEqual(parsed[1]["endDate"], "2027-01-15")
+        until_ics = (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:until-1\r\n"
+            "DTSTART;VALUE=DATE:20270110\r\nDTEND;VALUE=DATE:20270111\r\n"
+            "RRULE:FREQ=DAILY;UNTIL=20270124T235959Z\r\nSUMMARY:Serie\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        self.assertEqual(self.ics.parse_ics(until_ics)[0]["recurrenceUntil"], "2027-01-24")
+
+        first_import = web._import_events(self.conn, parsed)
+        self.assertEqual((first_import["imported"], first_import["updated"], first_import["skipped"]), (2, 0, 0))
+        second_import = web._import_events(self.conn, parsed)
+        self.assertEqual((second_import["imported"], second_import["updated"], second_import["skipped"]), (0, 0, 2))
+        parsed[0]["title"] = "Spiel, Heim (neu)"
+        third_import = web._import_events(self.conn, parsed)
+        self.assertEqual((third_import["imported"], third_import["updated"], third_import["skipped"]), (0, 1, 1))
+        rows = self.conn.execute("SELECT title, external_uid FROM events ORDER BY id").fetchall()
+        self.assertEqual(rows[0]["external_uid"], "import:verein-spiel-1")
+        self.assertEqual(rows[0]["title"], "Spiel, Heim (neu)")
+        events = web._list_events(self.conn, "2027-01-10", "2027-01-16")
+        self.assertTrue(any(event["title"] == "Spiel, Heim (neu)" and event["readOnly"] is False for event in events))
+
+        # Abo mit externen Terminen: nur lesend beimischen, nie exportieren.
+        cur = self.conn.execute(
+            "INSERT INTO calendar_subscriptions (name, url, created_at) VALUES ('Verein', 'https://example.org/kalender.ics', 'x')"
+        )
+        sub_id = cur.lastrowid
+        external = self.ics.parse_ics(sample.replace("verein-spiel-1", "extern-1").replace("Spiel\\, Heim", "Auswärtsspiel"))
+        original_fetch = self.ics.fetch_ics
+        self.ics.fetch_ics = lambda url: external
+        try:
+            self.assertEqual(self.ics.refresh_subscription(self.conn, sub_id), 2)
+        finally:
+            self.ics.fetch_ics = original_fetch
+        events = web._list_events(self.conn, "2027-01-10", "2027-01-16")
+        ext = [event for event in events if event["readOnly"]]
+        self.assertEqual(len(ext), 2)
+        self.assertTrue(all(event["id"] < 0 and event["source"] == "Verein" for event in ext))
+        export_events, _ = web._all_events_with_members(self.conn)
+        self.assertTrue(all(not event["readOnly"] for event in export_events))
+        exported = ical.build_calendar(export_events)
+        self.assertIn("Heim (neu)", exported)
+        self.assertNotIn("Auswärtsspiel", exported)
+        # Auch ohne eigene Termine erscheinen externe Termine.
+        self.conn.execute("DELETE FROM events")
+        self.conn.commit()
+        only_external = web._list_events(self.conn, "2027-01-10", "2027-01-16")
+        self.assertEqual(len(only_external), 2)
+        self.assertTrue(all(event["readOnly"] for event in only_external))
+        # Fehler beim Abruf werden gespeichert und alte Termine bleiben erhalten.
+        def broken(url):
+            raise self.ics.IcsError("nicht erreichbar")
+        self.ics.fetch_ics = broken
+        try:
+            self.assertEqual(self.ics.refresh_subscription(self.conn, sub_id), 0)
+        finally:
+            self.ics.fetch_ics = original_fetch
+        self.assertEqual(len(web._list_events(self.conn, "2027-01-10", "2027-01-16")), 2)
+        self.assertIn("nicht erreichbar", web._subscriptions_payload(self.conn)["subscriptions"][0]["lastError"])
+
+    def test_suggestions_and_to_shopping(self):
+        soon = (date.today() + timedelta(days=2)).isoformat()
+        status, data = self.call("POST", "/api/recipes", {
+            "title": "Pfannkuchen",
+            "servings": "4",
+            "ingredients": [
+                {"name": "Mehl", "quantity": "500", "unit": "g"},
+                {"name": "Eier", "quantity": "2", "unit": ""},
+                {"name": "Milch", "quantity": "200", "unit": "ml"},
+                {"name": "Zucker", "quantity": "50", "unit": "g"},
+            ],
+        })
+        self.assertEqual(status, 201)
+        recipe_id = data["recipe"]["id"]
+        self.call("POST", "/api/pantry", {"name": "Mehl", "quantity": "1", "unit": "kg"})
+        self.call("POST", "/api/pantry", {"name": "Eier", "quantity": "6", "expiresOn": soon})
+        self.call("POST", "/api/pantry", {"name": "Milch", "quantity": "1", "unit": "l"})
+        status, data = self.call("GET", "/api/kitchen/suggestions")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["pantryCount"], 3)
+        self.assertEqual(data["expiringCount"], 1)
+        suggestion = data["suggestions"][0]
+        self.assertEqual(suggestion["recipeId"], recipe_id)
+        self.assertFalse(suggestion["canCook"])
+        self.assertEqual([item["name"] for item in suggestion["missing"]], ["Zucker"])
+        self.assertEqual([item["name"] for item in suggestion["expiring"]], ["Eier"])
+        self.assertEqual(suggestion["haveCount"], 3)
+        self.assertEqual(suggestion["totalCount"], 4)
+        self.assertEqual(suggestion["matchPercent"], 75)
+        list_id = self.call("GET", "/api/shopping")[1]["lists"][0]["id"]
+        status, data = self.call("POST", "/api/kitchen/suggestions/{}/to-shopping".format(recipe_id), {"listId": list_id})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["added"], 1)
+        items = self.call("GET", "/api/shopping")[1]["items"]
+        self.assertEqual([item["name"] for item in items], ["Zucker"])
+        # Zweiter Aufruf legt nichts doppelt an.
+        status, data = self.call("POST", "/api/kitchen/suggestions/{}/to-shopping".format(recipe_id), {"listId": list_id})
+        self.assertEqual(data["added"], 0)
+        self.assertEqual(data["alreadyListed"], 1)
+        items = self.call("GET", "/api/shopping")[1]["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["quantity"], "50 g")
+
+    def test_week_and_global_search(self):
+        self.call("POST", "/api/plan", {"date": "2027-01-04", "slot": "Abend", "title": "Nudeln"})
+        self.call("POST", "/api/pickups", {"weekday": 0, "time": "15:30", "child": "Ben", "person": "Oma"})
+        self.call("POST", "/api/tasks", {"title": "Alte Aufgabe", "dueDate": "2027-01-02"})
+        self.call("POST", "/api/tasks", {"title": "Wochenaufgabe", "dueDate": "2027-01-06", "memberId": self.anna})
+        ext_event = {"id": -1, "title": "Verein", "startDate": "2027-01-05", "endDate": "2027-01-05", "readOnly": True, "source": "Verein"}
+        week = family.build_week(self.conn, "2027-01-04", "2027-01-10", [ext_event])
+        self.assertEqual(len(week["days"]), 7)
+        self.assertEqual(week["days"][0]["plan"][0]["title"], "Nudeln")
+        self.assertEqual(week["days"][0]["pickups"][0]["person"], "Oma")
+        self.assertEqual([task["title"] for task in week["tasks"]], ["Alte Aufgabe", "Wochenaufgabe"])
+        self.assertEqual(week["events"][0]["readOnly"], True)
+
+        event_id = self.insert_event("Zahnarzt Termin", start="2027-01-10")
+        self.conn.execute("INSERT INTO event_members (event_id, member_id) VALUES (?, ?)", (event_id, self.anna))
+        self.conn.commit()
+        self.call("POST", "/api/tasks", {"title": "Zahnarzt anrufen", "dueDate": "2027-01-05", "memberId": self.ben})
+        self.call("POST", "/api/notes", {"text": "Zahnarzt Karte mitnehmen"})
+        self.call("POST", "/api/contacts", {"name": "Zahnarzt Dr. Müller", "phone": "0170"})
+        list_id = self.call("GET", "/api/shopping")[1]["lists"][0]["id"]
+        self.call("POST", "/api/shopping/items", {"listId": list_id, "name": "Zahnarzt Rezept"})
+        status, data = self.call("GET", "/api/search", query={"q": ["zahnarzt"]})
+        self.assertEqual(status, 200)
+        scopes = {group["key"] for group in data["groups"]}
+        self.assertTrue({"events", "tasks", "shopping", "family", "notes"}.issubset(scopes))
+        events_group = [group for group in data["groups"] if group["key"] == "events"][0]
+        self.assertTrue(events_group["items"][0]["event"])
+        self.assertEqual(events_group["items"][0]["date"], "2027-01-10")
+        status, data = self.call("GET", "/api/search", query={"q": ["zahnarzt"], "scope": ["tasks"]})
+        self.assertEqual([group["key"] for group in data["groups"]], ["tasks"])
+        self.assertEqual(data["total"], 1)
+        status, data = self.call("GET", "/api/search", query={"q": ["zahnarzt"], "memberId": [str(self.anna)]})
+        task_hits = [item for group in data["groups"] if group["key"] == "tasks" for item in group["items"]]
+        self.assertEqual(task_hits, [])
+        event_hits = [item for group in data["groups"] if group["key"] == "events" for item in group["items"]]
+        self.assertEqual([item["title"] for item in event_hits], ["Zahnarzt Termin"])
+        status, data = self.call("GET", "/api/search", query={"q": ["zahnarzt"], "memberId": [str(self.ben)]})
+        task_hits = [item for group in data["groups"] if group["key"] == "tasks" for item in group["items"]]
+        self.assertEqual([item["title"] for item in task_hits], ["Zahnarzt anrufen"])
+        self.assertEqual(self.call("GET", "/api/search", query={"q": [""]})[1]["total"], 0)
+        with self.assertRaises(family.ApiError):
+            self.call("GET", "/api/search", query={"q": ["x"], "scope": ["kaputt"]})
+        with self.assertRaises(family.ApiError):
+            self.call("GET", "/api/search", query={"q": ["x"], "memberId": ["999"]})
+
+
+class FeatureHttpTests(unittest.TestCase):
+    ICS_BODY = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:extern-training-1\r\n"
+        "DTSTART;VALUE=DATE:20270112\r\nDTEND;VALUE=DATE:20270113\r\n"
+        "SUMMARY:Vereinstraining Extern\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ics_payload = cls.ICS_BODY.encode("utf-8")
+        payload_holder = cls
+
+        class IcsHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                payload = payload_holder.ics_payload
+                self.send_response(200)
+                self.send_header("Content-Type", "text/calendar; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        cls.ics_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), IcsHandler)
+        cls.ics_thread = threading.Thread(target=cls.ics_server.serve_forever, daemon=True)
+        cls.ics_thread.start()
+        cls.ics_url = "http://127.0.0.1:{}/kalender.ics".format(cls.ics_server.server_address[1])
+
+        cls.tmp = tempfile.TemporaryDirectory()
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        cls.port = sock.getsockname()[1]
+        sock.close()
+        env = os.environ.copy()
+        env["KLEEBLATT_DATA_DIR"] = cls.tmp.name
+        env["HOST"] = "127.0.0.1"
+        env["PORT"] = str(cls.port)
+        env["PYTHONUNBUFFERED"] = "1"
+        cls.proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "server.py")],
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        cls.base = "http://127.0.0.1:{}".format(cls.port)
+        deadline = time.time() + 8
+        ready = False
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(cls.base + "/api/health", timeout=1) as response:
+                    if response.status == 200:
+                        ready = True
+                        break
+            except Exception:  # noqa: BLE001
+                time.sleep(0.1)
+        if not ready:
+            cls.proc.terminate()
+            raise RuntimeError("Testserver ist nicht gestartet")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        try:
+            cls.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            cls.proc.kill()
+        cls.ics_server.shutdown()
+        cls.ics_server.server_close()
+        cls.tmp.cleanup()
+
+    def test_new_http_routes(self):
+        client = ApiClient(self.base)
+        status, _, data = client.json("POST", "/api/setup", {
+            "familyName": "Familie HTTP",
+            "state": "BY",
+            "password": "geheim123",
+            "members": [{"name": "Anna"}, {"name": "Ben"}],
+        })
+        self.assertEqual(status, 200, data)
+        token = data["app"]["calendarToken"]
+        anna = data["app"]["members"][0]["id"]
+
+        # Live-Abgleich: Zähler steigt bei Änderungen.
+        status, _, sync1 = client.json("GET", "/api/sync")
+        self.assertEqual(status, 200)
+        self.assertIsInstance(sync1["version"], int)
+        status, _, note_data = client.json("POST", "/api/notes", {"text": "HTTP Pinnwand", "authorId": anna})
+        self.assertEqual(status, 201, note_data)
+        note = note_data["notes"][0]
+        self.assertEqual(note["text"], "HTTP Pinnwand")
+        status, _, sync2 = client.json("GET", "/api/sync")
+        self.assertGreater(sync2["version"], sync1["version"])
+        today_iso = date.today().isoformat()
+        status, _, today = client.json("GET", "/api/today?date=" + today_iso)
+        self.assertEqual(status, 200)
+        self.assertEqual(today["notes"][0]["text"], "HTTP Pinnwand")
+        self.assertIn("reminders", today)
+        status, _, seen = client.json("PUT", "/api/notes/{}".format(note["id"]), {"seen": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(seen["notes"][0]["seenAt"])
+        status, _, done = client.json("PUT", "/api/notes/{}".format(note["id"]), {"done": True})
+        self.assertEqual(done["notes"], [])
+
+        # Wochenansicht und Suche über HTTP.
+        status, _, week = client.json("GET", "/api/week?start=2027-01-04")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(week["days"]), 7)
+        self.assertEqual(week["start"], "2027-01-04")
+
+        # iCal-Import mit Dedupe.
+        ics_text = (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:schule-1\r\n"
+            "DTSTART;VALUE=DATE:20270111\r\nDTEND;VALUE=DATE:20270112\r\n"
+            "SUMMARY:Schulferien Import\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        status, _, imported = client.json("POST", "/api/calendar/import", {"content": ics_text})
+        self.assertEqual(status, 200, imported)
+        self.assertEqual(imported["imported"], 1)
+        status, _, again = client.json("POST", "/api/calendar/import", {"content": ics_text})
+        self.assertEqual(again["skipped"], 1)
+        self.assertEqual(client.json("POST", "/api/calendar/import", {"content": ""})[0], 400)
+        self.assertEqual(client.json("POST", "/api/calendar/import", {"content": "kein kalender"})[0], 400)
+
+        # Externes Abo anlegen, Termine erscheinen nur lesend, nicht im Export.
+        status, _, subs = client.json("POST", "/api/calendar/subscriptions", {"name": "Verein", "url": self.ics_url})
+        self.assertEqual(status, 201, subs)
+        self.assertEqual(len(subs["subscriptions"]), 1)
+        self.assertEqual(subs["subscriptions"][0]["eventCount"], 1)
+        self.assertEqual(subs["subscriptions"][0]["lastError"], "")
+        self.assertEqual(client.json("POST", "/api/calendar/subscriptions", {"name": "Doppelt", "url": self.ics_url})[0], 409)
+        status, _, events = client.json("GET", "/api/events?start=2027-01-10&end=2027-01-16")
+        self.assertEqual(status, 200)
+        titles = {event["title"]: event for event in events["events"]}
+        self.assertIn("Schulferien Import", titles)
+        self.assertIn("Vereinstraining Extern", titles)
+        self.assertEqual(titles["Vereinstraining Extern"]["readOnly"], True)
+        self.assertEqual(titles["Vereinstraining Extern"]["source"], "Verein")
+        self.assertLess(titles["Vereinstraining Extern"]["id"], 0)
+        status, _, raw = client.request("GET", "/calendar/{}.ics".format(token))
+        self.assertEqual(status, 200)
+        export_text = raw.decode("utf-8")
+        self.assertIn("Schulferien Import", export_text)
+        self.assertNotIn("Vereinstraining Extern", export_text)
+        status, _, search = client.json("GET", "/api/search?q=Training&scope=events")
+        self.assertEqual(status, 200)
+        self.assertEqual(search["total"], 1)
+        self.assertTrue(search["groups"][0]["items"][0]["readOnly"])
+
+        sub_id = subs["subscriptions"][0]["id"]
+        status, _, refreshed = client.json("POST", "/api/calendar/subscriptions/{}/refresh".format(sub_id), {})
+        self.assertEqual(status, 200, refreshed)
+        # Fehler beim Abruf: Abo bleibt mit Fehlermeldung erhalten.
+        self.__class__.ics_payload = b"kaputt"
+        status, _, _ = client.json("POST", "/api/calendar/subscriptions/{}/refresh".format(sub_id), {})
+        self.assertEqual(status, 502)
+        status, _, listed = client.json("GET", "/api/calendar/subscriptions")
+        self.assertEqual(status, 200)
+        self.assertEqual(listed["subscriptions"][0]["eventCount"], 1)
+        status, _, deleted = client.json("DELETE", "/api/calendar/subscriptions/{}".format(sub_id))
+        self.assertEqual(status, 200, deleted)
+        self.assertEqual(deleted["subscriptions"], [])
+        status, _, events_after = client.json("GET", "/api/events?start=2027-01-10&end=2027-01-16")
+        self.assertEqual([event["title"] for event in events_after["events"]], ["Schulferien Import"])
 
 
 if __name__ == "__main__":
