@@ -9,10 +9,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ICON_DIR = ROOT / "static" / "icons"
 
-PINE = (36, 60, 51)
-PINE_LIGHT = (51, 84, 72)
-CREAM = (245, 239, 226)
-HONEY = (232, 162, 63)
+DEFAULT_THEME = "hellblau"
+THEMES = {
+    "hellblau": {
+        "main": (173, 216, 230),
+        "accent": (242, 239, 182),
+        "light": (231, 249, 255),
+        "dark": (66, 83, 88),
+    },
+    "salmon": {
+        "main": (255, 160, 122),
+        "accent": (116, 117, 242),
+        "light": (255, 219, 204),
+        "dark": (97, 61, 47),
+    },
+    "rose": {
+        "main": (255, 182, 193),
+        "accent": (173, 204, 242),
+        "light": (255, 227, 231),
+        "dark": (97, 70, 74),
+    },
+}
 TRANSPARENT = (0, 0, 0, 0)
 
 LEAF_ANGLES = (45.0, 135.0, 225.0, 315.0)
@@ -30,6 +47,10 @@ STEM = [(0.0, 2.0), (0.0, 10.5), (0.8, 17.5), (2.8, 22.6), (7.0, 27.0)]
 
 def _lerp(a, b, t):
     return a + (b - a) * t
+
+
+def _mix(a, b, t):
+    return tuple(int(round(_lerp(a[i], b[i], t))) for i in range(3))
 
 
 def _dist_segment(px, py, ax, ay, bx, by):
@@ -114,8 +135,9 @@ def _stem_distance(x, y):
     return best
 
 
-def _sample(x, y, rounded, full_bleed=False):
+def _sample(x, y, rounded, full_bleed=False, theme=None):
     """Farbe (r,g,b,a) an der Stelle x,y in 64er-Einheiten."""
+    palette = THEMES[theme or DEFAULT_THEME]
     if full_bleed:
         alpha_bg = 1.0
     elif rounded:
@@ -127,26 +149,35 @@ def _sample(x, y, rounded, full_bleed=False):
 
     # Dezenter Lichtverlauf in der Kachel.
     light = math.exp(-(((x + 13.0) / 27.0) ** 2 + ((y + 18.0) / 25.0) ** 2))
+    dark = palette["dark"]
+    lit = _mix(dark, palette["main"], 0.28)
     bg = tuple(
-        int(round(_lerp(PINE[i], PINE_LIGHT[i], 0.75 * light))) for i in range(3)
+        int(round(_lerp(dark[i], lit[i], 0.75 * light))) for i in range(3)
     )
 
     # Stängel (liegt unter den Blättern).
     if _stem_distance(x, y) <= 2.05:
-        return HONEY + (255,)
+        return palette["accent"] + (255,)
 
+    # Kleeblatt in der Hauptfarbe, oben links heller.
+    leaf = _mix(palette["main"], palette["light"], 0.75 * light)
     for angle in LEAF_ANGLES:
         if _in_leaf(x, y, angle):
-            return CREAM + (255,)
+            return leaf + (255,)
 
-    # Goldener Punkt in der Mitte.
+    # Punkt in der Mitte.
     if (x * x + (y - CENTER_Y) ** 2) <= 4.3 * 4.3:
-        return HONEY + (255,)
+        return palette["accent"] + (255,)
 
     return bg + (255,)
 
 
-def _render(size, rounded=True, full_bleed=False, scale=1.0, ss=3):
+def _quantize_channel(value):
+    """Rundet auf 5 Bit je Farbkanal (Abweichung höchstens 4 von 255)."""
+    return min(255, ((value + 4) // 8) * 8)
+
+
+def _render(size, rounded=True, full_bleed=False, scale=1.0, ss=3, theme=DEFAULT_THEME):
     """Rendert ein RGBA-Bild mit Supersampling und skaliertem Motiv."""
     big = size * ss
     pixels = bytearray(big * big * 4)
@@ -156,7 +187,7 @@ def _render(size, rounded=True, full_bleed=False, scale=1.0, ss=3):
         row = iy * big * 4
         for ix in range(big):
             x = (ix + 0.5) * unit - 32.0
-            r, g, b, a = _sample(x / scale, y / scale, rounded, full_bleed)
+            r, g, b, a = _sample(x / scale, y / scale, rounded, full_bleed, theme)
             idx = row + ix * 4
             pixels[idx] = r
             pixels[idx + 1] = g
@@ -182,9 +213,9 @@ def _render(size, rounded=True, full_bleed=False, scale=1.0, ss=3):
             if sa == 0:
                 out[idx : idx + 4] = b"\x00\x00\x00\x00"
             else:
-                out[idx] = int(round(sr / sa))
-                out[idx + 1] = int(round(sg / sa))
-                out[idx + 2] = int(round(sb / sa))
+                out[idx] = _quantize_channel(int(round(sr / sa)))
+                out[idx + 1] = _quantize_channel(int(round(sg / sa)))
+                out[idx + 2] = _quantize_channel(int(round(sb / sa)))
                 out[idx + 3] = int(round(sa / area))
     return out
 
@@ -207,7 +238,7 @@ def _write_png(path, size, rgba):
 
 def main():
     ICON_DIR.mkdir(parents=True, exist_ok=True)
-    # Standard-Icon: abgerundete Kachel, transparente Ecken.
+    # Standard-Icon (Hellblau): abgerundete Kachel, transparente Ecken.
     _write_png(ICON_DIR / "icon-512.png", 512, _render(512, rounded=True, ss=2))
     _write_png(ICON_DIR / "icon-192.png", 192, _render(192, rounded=True, ss=3))
     # Maskable: vollflächig, Motiv etwas kleiner (Safe Zone).
@@ -222,6 +253,13 @@ def main():
         180,
         _render(180, rounded=False, full_bleed=True, scale=0.88, ss=4),
     )
+    # Farbvarianten für die Auswahl in den Einstellungen.
+    for name in ("salmon", "rose"):
+        _write_png(
+            ICON_DIR / "icon-192-{}.png".format(name),
+            192,
+            _render(192, rounded=True, ss=3, theme=name),
+        )
     print("Icons geschrieben nach", ICON_DIR)
 
 
