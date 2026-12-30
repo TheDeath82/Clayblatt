@@ -1,0 +1,711 @@
+/* Kleeblatt Farbwelten: Hellblau (Standard), Salmon, Rose.
+   Wird nach styles.css geladen und überschreibt nur Farben und Schatten. */
+
+/* Standard: Hellblau (Hauptfarbe #ADD8E6). */
+:root {
+  --bg: #EEFBFF;
+  --bg-deep: #DFF4FC;
+  --surface: #F6FDFF;
+  --cream: #DFF4FC;
+  --cream-dark: #D8F0F8;
+  --ink: #425358;
+  --ink-soft: #66787D;
+  --ink-muted: #87999E;
+  --line: #D0E2E8;
+  --line-soft: #E9F1F3;
+  --line-strong: #B9CBD0;
+  --pine: #425358;
+  --pine-soft: #67828A;
+  --terracotta: #607880;
+  --terracotta-dark: #576D74;
+  --honey: #F2EFB6;
+  --on-accent: #101216;
+  --accent-on-dark: #F2EFB6;
+  --honey-ink: #65726B;
+  --public-bg: #DDF0F6;
+  --public-bg-hover: #E9F5F9;
+  --public-line: #CCE8F0;
+  --public-ink: #556B72;
+  --public-swatch: #8DB0BB;
+  --school-bg: #F5F9EB;
+  --school-bg-hover: #F8FBF2;
+  --school-line: #F4F5D7;
+  --school-ink: #65726B;
+  --school-swatch: #BDC09A;
+  --day-bg: #F1FCFF;
+  --day-line: #E0E9EB;
+  --input-bg: #FAFEFF;
+  --panel-bg: #EFFBFF;
+  --avatar-more-bg: #C9DBE1;
+  --warn-bg: #F5FAED;
+  --warn-line: #F4F6D9;
+  --warn-ink: #65726B;
+  --offline-bg: #E4F1F5;
+  --offline-line: #BED0D5;
+  --offline-ink: #56676C;
+  --offline-icon: #5D747C;
+  --hero-top: #4F6369;
+  --hero-bottom: #39474C;
+  --on-dark: #F4FCFF;
+  --night-bg: #0C0F10;
+  --night-surface: #111617;
+  --night-line: #1E2528;
+  --night-line-soft: #192021;
+  --night-title: #CDD7DA;
+  --night-muted: #A9B5B9;
+  --night-event-bg: #161C1E;
+  --night-event-text: #BBC6CA;
+  --night-accent: #F2EFB6;
+  --night-exit: #A4B0B4;
+  --night-exit-line: #242E30;
+  --night-exit-hover-bg: #151B1C;
+  --night-exit-hover-text: #CDD7DA;
+  --main-rgb: 173,216,230;
+  --accent-rgb: 242,239,182;
+  --dark-rgb: 66,83,88;
+  --primary-rgb: 96,120,128;
+  --on-dark-rgb: 244,252,255;
+}
+
+html[data-theme="salmon"] {
+  --bg: #FFE6DB;
+  --bg-deep: #FFD3C1;
+  --surface: #FFF1EC;
+  --cream: #FFD3C1;
+  --cream-dark: #FFCCB7;
+  --ink: #613D2F;
+  --ink-soft: #846052;
+  --ink-muted: #A37F71;
+  --line: #E9C5B6;
+  --line-soft: #F4E4DF;
+  --line-strong: #D3AFA0;
+  --pine: #613D2F;
+  --pine-soft: #986049;
+  --terracotta: #A0654D;
+  --terracotta-dark: #8D5944;
+  --honey: #7475F2;
+  --on-accent: #101216;
+  --accent-on-dark: #C5C5FA;
+  --honey-ink: #69537D;
+  --public-bg: #FFD5C5;
+  --public-bg-hover: #FFE4D9;
+  --public-line: #FFC2AA;
+  --public-ink: #845340;
+  --public-swatch: #D08264;
+  --school-bg: #D8CEEE;
+  --school-bg-hover: #E6DFF4;
+  --school-line: #B3ADEF;
+  --school-ink: #685175;
+  --school-swatch: #6E64B8;
+  --day-bg: #FFE9E1;
+  --day-line: #ECDBD5;
+  --input-bg: #FFF8F6;
+  --panel-bg: #FFE7DE;
+  --avatar-more-bg: #E3BFB0;
+  --warn-bg: #DED3ED;
+  --warn-line: #B7B1EF;
+  --warn-ink: #69537D;
+  --offline-bg: #F6DCD1;
+  --offline-line: #D8B4A5;
+  --offline-ink: #745042;
+  --offline-icon: #885642;
+  --hero-top: #744938;
+  --hero-bottom: #533428;
+  --on-dark: #FFEFE8;
+  --night-bg: #110B08;
+  --night-surface: #19100C;
+  --night-line: #2C1B15;
+  --night-line-soft: #251712;
+  --night-title: #DCC8BF;
+  --night-muted: #BDA49A;
+  --night-event-bg: #211510;
+  --night-event-text: #CCB6AD;
+  --night-accent: #7778F2;
+  --night-exit: #B89F95;
+  --night-exit-line: #35221A;
+  --night-exit-hover-bg: #1F140F;
+  --night-exit-hover-text: #DCC8BF;
+  --main-rgb: 255,160,122;
+  --accent-rgb: 116,117,242;
+  --dark-rgb: 97,61,47;
+  --primary-rgb: 160,101,77;
+  --on-dark-rgb: 255,239,232;
+}
+
+html[data-theme="rose"] {
+  --bg: #FFEBEE;
+  --bg-deep: #FFDDE2;
+  --surface: #FFF4F6;
+  --cream: #FFDDE2;
+  --cream-dark: #FFD7DD;
+  --ink: #61464A;
+  --ink-soft: #84696D;
+  --ink-muted: #A3888C;
+  --line: #E9CDD1;
+  --line-soft: #F4E8EA;
+  --line-strong: #D3B7BB;
+  --pine: #61464A;
+  --pine-soft: #986D74;
+  --terracotta: #946A70;
+  --terracotta-dark: #855F65;
+  --honey: #ADCCF2;
+  --on-accent: #101216;
+  --accent-on-dark: #BDD6F5;
+  --honey-ink: #72636F;
+  --public-bg: #FFDFE4;
+  --public-bg-hover: #FFEAED;
+  --public-line: #FFD0D7;
+  --public-ink: #815C62;
+  --public-swatch: #D0949D;
+  --school-bg: #E8E9F5;
+  --school-bg-hover: #F0F1F8;
+  --school-line: #D2DEF4;
+  --school-ink: #72636F;
+  --school-swatch: #96A4C0;
+  --day-bg: #FFEEF1;
+  --day-line: #ECDFE1;
+  --input-bg: #FFFAFA;
+  --panel-bg: #FFECEF;
+  --avatar-more-bg: #E3C7CB;
+  --warn-bg: #EBEAF5;
+  --warn-line: #D4DFF4;
+  --warn-ink: #72636F;
+  --offline-bg: #F6E1E4;
+  --offline-line: #D8BCC0;
+  --offline-ink: #74595D;
+  --offline-icon: #886268;
+  --hero-top: #745358;
+  --hero-bottom: #533C40;
+  --on-dark: #FFF2F4;
+  --night-bg: #110D0D;
+  --night-surface: #191213;
+  --night-line: #2C2021;
+  --night-line-soft: #251B1C;
+  --night-title: #DCCCCF;
+  --night-muted: #BDAAAD;
+  --night-event-bg: #211819;
+  --night-event-text: #CCBBBE;
+  --night-accent: #ADCCF2;
+  --night-exit: #B8A5A8;
+  --night-exit-line: #352629;
+  --night-exit-hover-bg: #1F1618;
+  --night-exit-hover-text: #DCCCCF;
+  --main-rgb: 255,182,193;
+  --accent-rgb: 173,204,242;
+  --dark-rgb: 97,70,74;
+  --primary-rgb: 148,106,112;
+  --on-dark-rgb: 255,242,244;
+}
+
+/* Hintergrund-Lichter */
+body,
+.wall-screen {
+  background-image: radial-gradient(circle at 10% 4%, rgba(var(--accent-rgb), 0.13), rgba(var(--accent-rgb), 0) 34%),
+    radial-gradient(circle at 94% 96%, rgba(var(--main-rgb), 0.16), rgba(var(--main-rgb), 0) 36%);
+}
+
+.avatar-more {
+  background: var(--avatar-more-bg);
+}
+
+.btn-primary {
+  box-shadow: 0 7px 16px rgba(var(--primary-rgb), 0.24);
+}
+
+.btn-cream:hover {
+  background: var(--surface);
+}
+
+.splash img {
+  box-shadow: 0 16px 34px rgba(var(--dark-rgb), 0.2);
+}
+
+.noscript-note {
+  background: var(--pine);
+  color: var(--on-dark);
+}
+
+/* Anmeldung und Einrichtung */
+.auth-hero {
+  background-color: var(--pine);
+  background-image: linear-gradient(158deg, var(--hero-top) 0%, var(--hero-bottom) 100%);
+  color: var(--on-dark);
+  box-shadow: 0 22px 46px rgba(var(--dark-rgb), 0.18);
+}
+
+.auth-hero::after {
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.24) 0%, rgba(var(--accent-rgb), 0) 68%);
+}
+
+.auth-hero-kicker {
+  color: var(--accent-on-dark);
+}
+
+.auth-hero-title {
+  color: var(--on-dark);
+}
+
+.auth-hero-text {
+  color: rgba(var(--on-dark-rgb), 0.74);
+}
+
+.auth-features li {
+  color: rgba(var(--on-dark-rgb), 0.88);
+}
+
+.auth-features .icon {
+  color: var(--accent-on-dark);
+}
+
+.auth-hero-foot {
+  color: rgba(var(--on-dark-rgb), 0.55);
+}
+
+.auth-card {
+  box-shadow: 0 18px 44px rgba(var(--dark-rgb), 0.09);
+}
+
+/* Formulare */
+.input,
+.select,
+.textarea {
+  background: var(--input-bg);
+}
+
+.input::-webkit-input-placeholder,
+.textarea::-webkit-input-placeholder,
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--ink-muted);
+}
+
+.input:focus,
+.select:focus,
+.textarea:focus {
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.18);
+}
+
+.segmented-btn.is-active {
+  box-shadow: 0 2px 7px rgba(var(--dark-rgb), 0.1);
+}
+
+.member-chip {
+  background: var(--input-bg);
+}
+
+/* Kopfzeile, Monatswahl, Kalender */
+.brand-logo {
+  box-shadow: 0 7px 16px rgba(var(--dark-rgb), 0.18);
+}
+
+.month-nav {
+  box-shadow: 0 5px 16px rgba(var(--dark-rgb), 0.07);
+}
+
+.picker-panel {
+  box-shadow: 0 22px 52px rgba(var(--dark-rgb), 0.22);
+}
+
+.picker-month.is-current,
+.picker-month.is-current.is-today {
+  color: var(--on-dark);
+}
+
+.calendar-card {
+  box-shadow: 0 14px 36px rgba(var(--dark-rgb), 0.07);
+}
+
+.upcoming-card {
+  box-shadow: 0 12px 30px rgba(var(--dark-rgb), 0.06);
+}
+
+.swatch-public {
+  background: var(--public-swatch);
+}
+
+.swatch-school {
+  background: var(--school-swatch);
+}
+
+.holiday-warning {
+  background: var(--warn-bg);
+  border-color: var(--warn-line);
+  color: var(--warn-ink);
+}
+
+.holiday-warning button {
+  color: var(--warn-ink);
+}
+
+.weekday {
+  color: var(--ink-muted);
+}
+
+.weekday.weekend {
+  color: var(--terracotta);
+}
+
+.day-inner {
+  background: var(--day-bg);
+  border-color: var(--day-line);
+}
+
+.day-inner:hover {
+  border-color: var(--line-strong);
+}
+
+.day-cell.is-school .day-inner:hover {
+  background: var(--school-bg-hover);
+}
+
+.day-cell.is-public .day-inner:hover {
+  background: var(--public-bg-hover);
+}
+
+.day-cell.is-outside .day-num {
+  color: var(--ink-muted);
+}
+
+.day-num.today {
+  box-shadow: 0 3px 8px rgba(var(--primary-rgb), 0.28);
+}
+
+/* Tageskarte */
+.day-card {
+  background-color: var(--pine);
+  background-image: linear-gradient(155deg, var(--hero-top) 0%, var(--hero-bottom) 100%);
+  color: var(--on-dark);
+  box-shadow: 0 16px 34px rgba(var(--dark-rgb), 0.22);
+}
+
+.day-card::before {
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.2) 0%, rgba(var(--accent-rgb), 0) 70%);
+}
+
+.eyebrow-text,
+.day-empty-text {
+  color: rgba(var(--on-dark-rgb), 0.62);
+}
+
+.today-chip {
+  color: var(--on-accent);
+}
+
+.day-card-num,
+.day-card-month,
+.day-event-title,
+.day-empty-title {
+  color: var(--on-dark);
+}
+
+.day-card-weekday,
+.day-event-meta {
+  color: rgba(var(--on-dark-rgb), 0.68);
+}
+
+.holiday-chip.holiday-public {
+  background: rgba(var(--accent-rgb), 0.22);
+  color: var(--accent-on-dark);
+  border-color: rgba(var(--accent-rgb), 0.35);
+}
+
+.holiday-chip.holiday-school {
+  color: var(--on-dark);
+}
+
+.day-card .holiday-chip.holiday-public {
+  background: rgba(var(--accent-rgb), 0.22);
+  color: var(--accent-on-dark);
+  border-color: rgba(var(--accent-rgb), 0.35);
+}
+
+.day-card .holiday-chip.holiday-school {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--on-dark);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.day-event-avatars .avatar {
+  box-shadow: 0 0 0 2px var(--pine);
+}
+
+.upcoming-item:hover {
+  background: var(--cream);
+}
+
+/* Plus-Knopf, Modale, Einstellungen */
+.fab {
+  box-shadow: 0 12px 26px rgba(var(--primary-rgb), 0.36);
+}
+
+.modal-backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.modal {
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.32);
+}
+
+.modal-close:hover {
+  background: var(--cream-dark);
+}
+
+.add-member-box,
+.member-edit-box,
+.app-install-card {
+  background: var(--panel-bg);
+}
+
+.swatch-btn {
+  box-shadow: inset 0 0 0 2px var(--panel-bg);
+}
+
+.install-step,
+.backup-row {
+  background: var(--input-bg);
+}
+
+.info-box {
+  background: var(--warn-bg);
+  border-color: var(--warn-line);
+  color: var(--warn-ink);
+}
+
+.copy-control .input {
+  background: var(--input-bg);
+}
+
+.toast {
+  background: var(--pine);
+  color: var(--on-dark);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
+}
+
+.offline-banner {
+  background: var(--offline-bg);
+  border-color: var(--offline-line);
+  color: var(--offline-ink);
+}
+
+.offline-banner .icon {
+  color: var(--offline-icon);
+}
+
+.conflict-hint {
+  background: var(--warn-bg);
+  border-color: var(--warn-line);
+  color: var(--warn-ink);
+}
+
+.modal .input:disabled,
+.modal .textarea:disabled {
+  background: var(--cream);
+}
+
+.btn-restore-backup {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.btn-restore-backup:hover {
+  background: var(--cream);
+}
+
+/* Farbschema-Auswahl (gilt pro Gerät) */
+.theme-options {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 -5px;
+}
+
+.theme-option {
+  flex: 1 1 170px;
+  min-width: 0;
+  display: block;
+  margin: 5px;
+  padding: 0;
+  border: 1.5px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow: hidden;
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+
+.theme-option:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 8px 20px rgba(var(--dark-rgb), 0.10);
+}
+
+.theme-option:active {
+  transform: translateY(1px);
+}
+
+.theme-option.is-active {
+  border-color: var(--terracotta);
+  box-shadow: 0 0 0 2px rgba(var(--primary-rgb), 0.25);
+}
+
+.theme-swatches {
+  display: flex;
+  height: 30px;
+}
+
+.theme-swatches span {
+  flex: 1 1 0;
+}
+
+.theme-swatches .ts-main { background: var(--t-main); }
+.theme-swatches .ts-light { background: var(--t-light); }
+.theme-swatches .ts-accent { background: var(--t-accent); }
+.theme-swatches .ts-dark { background: var(--t-dark); }
+
+.theme-option-main {
+  position: relative;
+  display: block;
+  padding: 11px 38px 12px 12px;
+}
+
+.theme-option-name {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.theme-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink-soft);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1.35;
+  vertical-align: 1px;
+}
+
+.theme-option-desc {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.theme-option-check {
+  position: absolute;
+  top: 11px;
+  right: 10px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: transparent;
+}
+
+.theme-option-check .icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.6;
+}
+
+.theme-option.is-active .theme-option-check {
+  background: var(--terracotta);
+  border-color: var(--terracotta);
+  color: #fff;
+}
+
+.theme-hellblau { --t-main: #ADD8E6; --t-light: #E7F9FF; --t-accent: #F2EFB6; --t-dark: #425358; }
+.theme-salmon { --t-main: #FFA07A; --t-light: #FFDBCC; --t-accent: #7475F2; --t-dark: #613D2F; }
+.theme-rose { --t-main: #FFB6C1; --t-light: #FFE3E7; --t-accent: #ADCCF2; --t-dark: #61464A; }
+
+/* Wandmodus */
+.wall-day {
+  box-shadow: 0 14px 36px rgba(var(--dark-rgb), 0.07);
+}
+
+.wall-holidays .holiday-chip.holiday-public {
+  background: var(--public-bg);
+  color: var(--public-ink);
+  border-color: var(--public-line);
+}
+
+.wall-holidays .holiday-chip.holiday-school {
+  background: var(--school-bg);
+  color: var(--school-ink);
+  border-color: var(--school-line);
+}
+
+/* Nachtansicht: zwischen 21 und 7 Uhr wird die Wand ruhig und dunkel. */
+.wall-screen.is-night {
+  background-color: var(--night-bg);
+  background-image: none;
+  color: var(--night-event-text);
+}
+
+.wall-screen.is-night .wall-clock {
+  color: var(--night-title);
+}
+
+.wall-screen.is-night .wall-today,
+.wall-screen.is-night .wall-brand {
+  color: var(--night-muted);
+}
+
+.wall-screen.is-night .wall-day {
+  background: var(--night-surface);
+  border-color: var(--night-line);
+  box-shadow: none;
+}
+
+.wall-screen.is-night .wall-day-head {
+  border-color: var(--night-line-soft);
+}
+
+.wall-screen.is-night .wall-day-label {
+  color: var(--night-title);
+}
+
+.wall-screen.is-night .wall-day-date,
+.wall-screen.is-night .wall-empty,
+.wall-screen.is-night .wall-event-meta,
+.wall-screen.is-night .wall-foot,
+.wall-screen.is-night .wall-message {
+  color: var(--night-muted);
+}
+
+.wall-screen.is-night .wall-event {
+  background: var(--night-event-bg);
+  color: var(--night-event-text);
+}
+
+.wall-screen.is-night .wall-exit {
+  color: var(--night-exit);
+  border-color: var(--night-exit-line);
+}
+
+.wall-screen.is-night .wall-exit:hover {
+  background: var(--night-exit-hover-bg);
+  color: var(--night-exit-hover-text);
+}
+
+.wall-screen.is-night .wall-holidays .holiday-chip.holiday-public {
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--night-accent);
+  border-color: rgba(var(--accent-rgb), 0.22);
+}
+
+.wall-screen.is-night .wall-holidays .holiday-chip.holiday-school {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--night-event-text);
+  border-color: rgba(255, 255, 255, 0.08);
+}
