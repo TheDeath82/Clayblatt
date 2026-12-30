@@ -1,13 +1,17 @@
 /* Kleeblatt Service Worker: App-Hülle für Offline, API immer aus dem Netz. */
-var CACHE_NAME = 'kleeblatt-shell-v3';
+var CACHE_NAME = 'kleeblatt-shell-v4';
 var ZROK_BYPASS_HEADER = 'skip_zrok_interstitial';
 var CORE_FILES = [
   '/',
   '/index.html',
+  '/theme.js',
   '/styles.css',
+  '/themes.css',
   '/app.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
+  '/icons/icon-192-salmon.png',
+  '/icons/icon-192-rose.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
   '/icons/apple-touch-icon.png'
