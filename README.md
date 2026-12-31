@@ -409,7 +409,43 @@ Pinnwand auf einmal. Suchbereich und Person lassen sich einschränken; ein Treff
   Erinnerungen mit „Später“ und „Erledigt“, und ein Fehlerhinweis zeigt, wenn ntfy
   zuletzt nicht erreichbar war. Das Tablet schickt die Erinnerungen (auch an einen
   selbst gehosteten ntfy-Server). Themen bei ntfy.sh sind nicht geheim – am besten
-  ein schwer zu erratendes Thema wählen.
+  ein schwer zu erratendes Thema wählen. Die Schritte für die ntfy-App stehen
+  unten.
+
+**ntfy-App einrichten (Android und iPhone/iPad):**
+
+Zuerst in Kleeblatt unter **Familie → Erinnerungen** den Server (Standard
+`https://ntfy.sh`) und ein Hauptthema eintragen, z. B. `kleeblatt-mueller-x7k2p9`,
+und **Speichern** wählen. Das Thema muss lang und schwer zu erraten sein. Jedes
+Handy abonniert dieses Hauptthema; optionale Personen-Themen kommen zusätzlich
+dazu. **Test senden** prüft nur das Hauptthema.
+
+**Android:**
+
+1. ntfy installieren: aus dem **Google Play Store** (empfohlen, sofortige
+   Zustellung über Google) oder von **F-Droid**. App öffnen und Benachrichtigungen
+   erlauben.
+2. Auf **+** tippen und das Thema genau wie in Kleeblatt eingeben. Für ntfy.sh
+   „Use another server“ aus lassen. Bei eigenem Server einschalten und `https://…`
+   eintragen. Dann **Subscribe** wählen.
+3. Akku-Optimierung für ntfy ausschalten: Einstellungen → Apps → ntfy → Akku →
+   **Nicht eingeschränkt**. Bei Samsung und Xiaomi zusätzlich Autostart erlauben.
+4. Testen: In Kleeblatt **Test senden**. Alternativ in der App das Thema öffnen →
+   **⋮** → **Send test notification**.
+
+**iPhone und iPad:**
+
+1. ntfy aus dem **App Store** installieren (braucht iOS/iPadOS 15 oder neuer). App
+   öffnen und Benachrichtigungen erlauben.
+2. Auf **+** tippen, das Thema eingeben und abonnieren. Für ntfy.sh ist keine
+   weitere Einstellung nötig. Bei eigenem Server die Serveradresse eintragen bzw.
+   „Use another server“ einschalten.
+3. **Nur bei eigenem ntfy-Server:** Der Server braucht
+   `upstream-base-url: "https://ntfy.sh"`. Sonst kommen Nachrichten auf dem iPhone
+   erst nach 20–30 Minuten oder noch später an. Mit dem Standard `https://ntfy.sh`
+   ist das nicht nötig.
+4. Testen: In Kleeblatt **Test senden**. Kommt nichts an, das Thema in der App
+   löschen und neu abonnieren sowie Fokus- und Stummmodus prüfen.
 
 **Nicht enthalten:** Dokumente und Notfallmappe (Schulbriefe, Impfpass,
 Versicherungen) sowie eine eigene Schule/Kita-Planung wurden bewusst nicht
