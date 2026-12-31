@@ -378,9 +378,9 @@ Pinnwand auf einmal. Suchbereich und Person lassen sich einschränken; ein Treff
 - **Wochenplan:** Montag bis Sonntag mit Mittag, Abend oder Snack – als Rezept
   oder als Freitext (z. B. „Reste“). **Woche einkaufen** setzt alle Zutaten der in
   dieser Woche geplanten Rezepte auf eine Einkaufsliste.
-- **Rezepte:** Links von [chefkoch.de](https://www.chefkoch.de/) oder
-  [monsieur-cuisine.com](https://www.monsieur-cuisine.com/de/rezepte) eintragen und
-  die Zutatenzeilen einfach hineinkopieren. Menge und Einheit am Zeilenanfang
+- **Rezepte:** Rezept-Links von `chefkoch.de` oder `monsieur-cuisine.com`
+  eintragen und die Zutatenzeilen einfach hineinkopieren. Menge und Einheit am
+  Zeilenanfang
   (z. B. „500 g Mehl“, „2 Eier“) werden erkannt. Die Originalseite wird nur als
   Link geöffnet – Kleeblatt liest keine fremden Seiten aus und braucht dort kein
   Konto. **Zutaten auf die Liste** übernimmt die Zutaten; gleiche Artikel mit
@@ -456,9 +456,9 @@ eingebaut.
 ## 6. Feiertage und Schulferien
 
 Kleeblatt lädt gesetzliche Feiertage und offizielle Schulferien für das in den
-Einstellungen gewählte Bundesland automatisch aus der
-[OpenHolidays API](https://openholidaysapi.org) (kostenlos, ohne Schlüssel, Daten
-unter ODbL). Die Daten werden pro Bundesland und Jahr in der lokalen SQLite-Datenbank
+Einstellungen gewählte Bundesland automatisch über die OpenHolidays-API
+(kostenlos, ohne Schlüssel, Daten unter ODbL). Die Daten werden pro Bundesland und
+Jahr in der lokalen SQLite-Datenbank
 gespeichert:
 
 - **7 Tage frisch:** Innerhalb dieser Zeit kommt alles aus dem lokalen Cache.
@@ -509,8 +509,8 @@ zrok-Konto (nur E-Mail-Adresse) und etwa 10 Minuten Zeit.
 
 ### Schritt 1: zrok-Konto anlegen und Token holen
 
-1. Auf dem Tablet (oder am Computer) **https://myzrok.io/** öffnen und ein
-   kostenloses Konto anlegen. Die E-Mail-Adresse bestätigen und anmelden.
+1. Auf dem Tablet (oder am Computer) `myzrok.io` öffnen und ein kostenloses Konto
+   anlegen. Die E-Mail-Adresse bestätigen und anmelden.
 2. In der linken Leiste auf das **zrok-Symbol** tippen. Damit öffnet sich die
    API-Konsole.
 3. Auf den grünen Knopf **CLICK HERE TO GET STARTED!** tippen.
@@ -876,7 +876,7 @@ Port wird dann in `.https.conf` gespeichert.
 
 ## 12. Entwicklung und Tests
 
-Quellcode: [github.com/TheDeath82/Clayblatt](https://github.com/TheDeath82/Clayblatt)
+Quellcode: `github.com/TheDeath82/Clayblatt`
 
 ```sh
 # Server lokal starten (Standard: 0.0.0.0:8080, Daten in ./data)
@@ -981,9 +981,9 @@ Für Betrieb außerhalb des Heim-WLANs immer HTTPS über einen Reverse Proxy/Tun
 verwenden. Der mitgelieferte zrok-Tunnel setzt das Session-Cookie `Secure`; der
 zrok-Token wird nicht im Projekt gespeichert.
 
-**Datenquellen:** Feiertage und Schulferien von [OpenHolidays API](https://openholidaysapi.org)
-(ODbL). Produktdaten auf Wunsch (Barcode) von [Open Food Facts](https://world.openfoodfacts.org)
-(ODbL), zwischengespeichert für 14 Tage. Erinnerungen gehen – nur wenn ihr ntfy
+**Datenquellen:** Feiertage und Schulferien von der OpenHolidays-API (ODbL).
+Produktdaten auf Wunsch (Barcode) von Open Food Facts (ODbL), zwischengespeichert
+für 14 Tage. Erinnerungen gehen – nur wenn ihr ntfy
 unter Familie → Erinnerungen einrichtet – an den dort eingetragenen ntfy-Server
 (Standard `ntfy.sh` oder selbst gehostet). Kleeblatt speichert die Ergebnisse lokal
 und funktioniert mit dem letzten Cache-Stand auch ohne Internet weiter.
